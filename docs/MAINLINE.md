@@ -46,7 +46,7 @@ R13.1/P13.1 的网络和恢复证据，两个项目的 UI 与核心传输边界�
 
 Native Shell（NSH）是 Rust 原生 UI 框架，官方说明覆盖 iOS、Android、macOS、Windows、Linux、
 Web、GPUI 和终端。它提供 TSX/Rust 两种开发方式、共享响应式状态、原生文本和输入、无障碍结构、
-安全区域、移动导航和统一打包入口。[NSH README](https://github.com/longbridge/nsh) 
+安全区域、移动导航和统一打包入口。[NSH README](https://github.com/longbridge/nsh)
 
 NSH 的稳定版本 `0.7.2` 使用 Apache-2.0，workspace 的 Rust 版本要求为 `1.97`。官方打包文档
 支持 iOS `.ipa`、Android `.apk/.aab`、macOS、Windows、Linux 和 Web。移动端仍需要 Xcode、Android
