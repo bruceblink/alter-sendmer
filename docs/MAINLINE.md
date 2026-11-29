@@ -21,6 +21,54 @@ Linux x86_64 / Rust 1.100.0 使用 crates.io 0.13.0 的 format、大小检查、
 严格 Clippy 及 55 项应用测试通过，包括跨进程文件/manifest 传输、事件和取消。
 CI 增加 workspace tests；原生窗口和真实弱网体验不计入本地自动验收。
 
+## 1.2 2026-11-29 v0.8.0 之后的开发计划
+
+`AlterSendmer v0.8.0` 已完成 sendmer 0.13.0 迁移。下一阶段优先重做桌面交互和视觉层，再吸收
+LocalSend 与 croc 的可用能力。sendmer Core 继续负责传输、manifest、缓存、恢复和原子导出。
+AlterSendmer 负责发现、确认、展示、历史、设备管理和发布体验。
+
+LocalSend 的可吸收能力包括附近设备发现、设备指纹、局域网无服务器传输、接收前确认和发现回退。
+croc 的可吸收能力包括短口令、PAKE 邀请、relay fallback、代理、断点恢复、多文件、QR、浏览器
+接收和短文本。实现前先完成安全和交互设计，不直接复制两个项目的协议或 UI。
+
+| 阶段 | 工作内容 | 负责组件 | 验收条件 | 回滚边界 |
+| --- | --- | --- | --- | --- |
+| A13.1 UI 基线 | 重新设计发送、接收、设置、历史和诊断页面 | AlterSendmer | 交互式原型、1024x720/760x560 截图、键盘路径、21 个 locale 文案检查 | 只回退 UI 组件和样式 |
+| A13.2 传输工作区 | 统一发送和接收任务卡片、进度、停止、重试、错误和完成摘要 | AlterSendmer | 真实 send/receive、取消、失败、重试、冲突和长 ticket 流程通过 | 保留当前 transfer adapter |
+| A13.3 设备发现与确认 | 设计设备列表、指纹、接收确认、QR 和手工 ticket 回退 | AlterSendmer adapter | 威胁模型、字段范围、过期、拒绝、重复邀请和权限处理通过 | 不进入默认构建直到安全评审完成 |
+| A13.4 短口令与生态入口 | 评估 PAKE 邀请、浏览器接收、短文本和批量文件 | sendmer + AlterSendmer | 明确会话绑定、内容限制、浏览器权限、历史隐私和回退流程 | 先保存设计报告，不修改核心协议 |
+| A13.5 平台发布 | Windows、Linux、macOS ARM64 的视觉、安装和更新验收 | AlterSendmer | 原生窗口、最小窗口、高 DPI、签名包、更新失败恢复和三平台 CI 通过 | 发布资产独立回退 |
+
+当前先执行 A13.1。完成交互式原型和设计评审后，再进入生产 UI 代码。sendmer 侧继续推进
+R13.1/P13.1 的网络和恢复证据，两个项目的 UI 与核心传输边界保持稳定。
+
+### A13.1.1 NSH 重做可行性评估
+
+Native Shell（NSH）是 Rust 原生 UI 框架，官方说明覆盖 iOS、Android、macOS、Windows、Linux、
+Web、GPUI 和终端。它提供 TSX/Rust 两种开发方式、共享响应式状态、原生文本和输入、无障碍结构、
+安全区域、移动导航和统一打包入口。[NSH README](https://github.com/longbridge/nsh) 
+
+NSH 的稳定版本 `0.7.2` 使用 Apache-2.0，workspace 的 Rust 版本要求为 `1.97`。官方打包文档
+支持 iOS `.ipa`、Android `.apk/.aab`、macOS、Windows、Linux 和 Web。移动端仍需要 Xcode、Android
+SDK、NDK、JDK、签名证书、权限声明和原生系统 API 适配。[NSH Cargo 配置](https://raw.githubusercontent.com/longbridge/nsh/main/Cargo.toml)
+和 [NSH 打包文档](https://nsh.dev/docs/packaging/)
+
+评估结论是分阶段采用 NSH 具备可行性。先使用 NSH 复刻一个独立 UI vertical slice，保留当前
+AlterSendmer 的 sendmer 0.13.0 transfer adapter。验证内容包括发送、接收、取消、重试、长 ticket、
+持久缓存、文件选择、剪贴板、历史和诊断。桌面先验证 macOS、Windows、Linux，移动端再验证 iOS
+模拟器和 Android 模拟器。验证完成后再决定是否迁移现有 GPUI 生产界面。
+
+NSH 重做进入条件如下：
+
+- 同一组 sendmer 0.13.0 adapter tests 在 NSH vertical slice 中通过。
+- iOS 和 Android 完成文件权限、分享入口、后台任务、通知、取消和恢复行为验证。
+- Windows、macOS、Linux 完成窗口尺寸、键盘输入、长 ticket、系统文件选择器和高 DPI 验收。
+- `nsh package` 完成开发包和签名包构建，更新清单、安装包和崩溃日志链路可以回读。
+- NSH 版本、许可证、平台后端、发布工具和维护责任完成内部记录。
+
+NSH 的收益集中在移动端和多平台 UI 复用。主要风险来自平台权限、后台传输、分享扩展、签名、
+调试工具链和新框架维护成本。当前阶段采用验证切片，保留现有 GPUI 应用作为可回退产品基线。
+
 ## 1. 术语表与命名约定
 
 | 规范名称 | English / 缩写 | 职责边界 | 不代表什么 |
