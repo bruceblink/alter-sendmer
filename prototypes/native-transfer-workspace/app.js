@@ -40,13 +40,23 @@ function applyTheme() {
   document.body.classList.toggle("is-light", isLight);
   const toggle = document.querySelector("#theme-toggle");
   toggle.setAttribute("aria-pressed", String(isLight));
-  toggle.textContent = "外观";
+  toggle.textContent = isLight ? "☀" : "☾";
+  toggle.setAttribute("aria-label", isLight ? "切换为深色主题" : "切换为浅色主题");
+  toggle.title = isLight ? "切换为深色主题" : "切换为浅色主题";
 }
 
 function bindNavigation() {
   navItems.forEach((item) => item.addEventListener("click", () => showView(item.dataset.view)));
   document.querySelectorAll("[data-view-link]").forEach((link) => {
     link.addEventListener("click", () => showView(link.dataset.viewLink));
+  });
+}
+
+function bindBrand() {
+  document.querySelector(".brand").addEventListener("click", (event) => {
+    event.preventDefault();
+    mainContent.scrollTo({ top: 0, behavior: "smooth" });
+    history.replaceState(null, "", "#app-top");
   });
 }
 
@@ -152,6 +162,7 @@ document.querySelector("#theme-toggle").addEventListener("click", () => {
 });
 
 applyTheme();
+bindBrand();
 bindNavigation();
 bindFileSelection();
 bindTicketForm();
