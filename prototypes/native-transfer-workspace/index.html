@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0d1117" />
+    <title>AlterSendmer · 原生传输工作区</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#workspace" aria-label="AlterSendmer 原生传输工作区">
+          <span class="brand-mark" aria-hidden="true">A</span>
+          <span>
+            <strong>AlterSendmer</strong>
+            <small>原生传输工作区</small>
+          </span>
+        </a>
+        <div class="topbar-actions">
+          <span class="connection-state"><span class="status-dot" aria-hidden="true"></span>本机已就绪</span>
+          <button class="icon-button" id="theme-toggle" type="button" aria-label="切换外观" aria-pressed="false">外观</button>
+          <button class="avatar" type="button" aria-label="打开本机菜单">BL</button>
+        </div>
+      </header>
+
+      <div class="workspace-layout">
+        <aside class="sidebar" aria-label="主导航">
+          <div class="sidebar-section">
+            <p class="eyebrow">工作区</p>
+            <nav class="nav-list">
+              <button class="nav-item is-active" type="button" data-view="workspace" aria-current="page">
+                <span class="nav-symbol" aria-hidden="true">↗</span>传输工作区
+              </button>
+              <button class="nav-item" type="button" data-view="activity">
+                <span class="nav-symbol" aria-hidden="true">≋</span>活动记录
+                <span class="nav-count">3</span>
+              </button>
+            </nav>
+          </div>
+          <div class="sidebar-section sidebar-bottom">
+            <p class="eyebrow">配置</p>
+            <nav class="nav-list">
+              <button class="nav-item" type="button" data-view="settings">
+                <span class="nav-symbol" aria-hidden="true">⚙</span>传输设置
+              </button>
+            </nav>
+            <div class="sidebar-note">
+              <span class="note-mark" aria-hidden="true">i</span>
+              <p>票据只在可信渠道中分享。拿到票据的人可以请求文件。</p>
+            </div>
+          </div>
+        </aside>
+
+        <main class="main-content" id="workspace" tabindex="-1">
+          <section class="view is-visible" data-panel="workspace" aria-labelledby="workspace-title">
+            <div class="view-heading">
+              <div>
+                <p class="eyebrow accent">即时传输</p>
+                <h1 id="workspace-title">把文件交给可信的人</h1>
+                <p class="lede">选择一个动作，所有传输状态都会在当前工作区中保持可见。</p>
+              </div>
+              <span class="transport-badge"><span class="status-dot" aria-hidden="true"></span>点对点已启用</span>
+            </div>
+
+            <div class="action-grid">
+              <article class="action-panel action-panel-send">
+                <div class="panel-heading">
+                  <div class="panel-icon" aria-hidden="true">↑</div>
+                  <div>
+                    <h2>发送文件</h2>
+                    <p>生成一次性票据，让对方直接接收。</p>
+                  </div>
+                </div>
+                <button class="primary-button" id="select-files" type="button">选择文件或目录 <span aria-hidden="true">↗</span></button>
+                <input id="file-input" class="visually-hidden" type="file" multiple />
+                <div class="panel-footnote"><span class="mini-status" aria-hidden="true"></span>支持拖放，文件不会经过云端存储</div>
+              </article>
+
+              <article class="action-panel action-panel-receive">
+                <div class="panel-heading">
+                  <div class="panel-icon" aria-hidden="true">↓</div>
+                  <div>
+                    <h2>接收传输</h2>
+                    <p>粘贴票据，确认后选择保存位置。</p>
+                  </div>
+                </div>
+                <form class="ticket-form" id="ticket-form" novalidate>
+                  <label for="ticket-input">传输票据</label>
+                  <div class="input-action-row">
+                    <input id="ticket-input" name="ticket" type="text" required minlength="8" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="例如 7g4m-2q8k-…" aria-describedby="ticket-hint ticket-error" />
+                    <button class="secondary-button" type="submit">开始接收</button>
+                  </div>
+                  <p class="field-hint" id="ticket-hint">票据会在本机校验，输入完成后再连接。</p>
+                  <p class="field-error" id="ticket-error" role="alert">请输入完整票据。</p>
+                </form>
+              </article>
+            </div>
+
+            <section class="section-block" aria-labelledby="active-title">
+              <div class="section-heading">
+                <div>
+                  <p class="eyebrow">现在进行中</p>
+                  <h2 id="active-title">活动传输</h2>
+                </div>
+                <button class="text-button" type="button" data-view-link="activity">查看全部 <span aria-hidden="true">→</span></button>
+              </div>
+              <div class="transfer-list" id="transfer-list">
+                <article class="transfer-row" data-transfer="design-kit">
+                  <div class="file-avatar" aria-hidden="true">ZIP</div>
+                  <div class="transfer-main">
+                    <div class="transfer-line">
+                      <div>
+                        <h3>design-kit.zip</h3>
+                        <p>发送给 Lin · 1.8 GB</p>
+                      </div>
+                      <strong class="transfer-percent">68%</strong>
+                    </div>
+                    <progress value="68" max="100" aria-label="design-kit.zip 传输进度">68%</progress>
+                    <div class="transfer-meta"><span>还剩约 02:14</span><span class="status-label status-label-live">传输中</span></div>
+                  </div>
+                  <button class="row-action" type="button" data-action="pause" aria-label="暂停 design-kit.zip">暂停</button>
+                </article>
+                <article class="transfer-row" data-transfer="camera-roll">
+                  <div class="file-avatar file-avatar-purple" aria-hidden="true">IMG</div>
+                  <div class="transfer-main">
+                    <div class="transfer-line">
+                      <div>
+                        <h3>camera-roll / 24 files</h3>
+                        <p>接收自 Zane · 428 MB</p>
+                      </div>
+                      <strong class="transfer-percent">32%</strong>
+                    </div>
+                    <progress value="32" max="100" aria-label="camera-roll 传输进度">32%</progress>
+                    <div class="transfer-meta"><span>正在恢复已确认分块</span><span class="status-label status-label-recovering">恢复中</span></div>
+                  </div>
+                  <button class="row-action" type="button" data-action="cancel" aria-label="取消 camera-roll">取消</button>
+                </article>
+              </div>
+            </section>
+
+            <section class="section-block compact-section" aria-labelledby="recent-title">
+              <div class="section-heading">
+                <div>
+                  <p class="eyebrow">最近完成</p>
+                  <h2 id="recent-title">历史摘要</h2>
+                </div>
+                <button class="text-button" type="button" data-view-link="activity">打开活动记录 <span aria-hidden="true">→</span></button>
+              </div>
+              <div class="history-strip">
+                <button class="history-item" type="button" data-detail="report">
+                  <span class="history-icon" aria-hidden="true">PDF</span>
+                  <span><strong>report.pdf</strong><small>已发送 · 8 分钟前</small></span>
+                  <span class="history-state">完成</span>
+                </button>
+                <button class="history-item" type="button" data-detail="archive">
+                  <span class="history-icon history-icon-green" aria-hidden="true">TAR</span>
+                  <span><strong>archive.tar</strong><small>已接收 · 昨天</small></span>
+                  <span class="history-state">完成</span>
+                </button>
+              </div>
+            </section>
+          </section>
+
+          <section class="view" data-panel="activity" aria-labelledby="activity-title" hidden>
+            <div class="view-heading">
+              <div>
+                <p class="eyebrow accent">可追溯</p>
+                <h1 id="activity-title">活动记录</h1>
+                <p class="lede">查看最近的传输结果，以及可以继续处理的会话。</p>
+              </div>
+              <button class="secondary-button" id="clear-history" type="button">清除已完成</button>
+            </div>
+            <div class="activity-table" id="activity-table">
+              <div class="activity-row activity-header" aria-hidden="true"><span>项目</span><span>方向</span><span>状态</span><span>时间</span><span></span></div>
+              <button class="activity-row activity-record" type="button" data-detail="report"><span><strong>report.pdf</strong><small>12.4 MB</small></span><span>发送</span><span class="status-label status-label-done">完成</span><span>今天 14:22</span><span aria-hidden="true">→</span></button>
+              <button class="activity-row activity-record" type="button" data-detail="archive"><span><strong>archive.tar</strong><small>2.1 GB</small></span><span>接收</span><span class="status-label status-label-done">完成</span><span>昨天 09:18</span><span aria-hidden="true">→</span></button>
+              <button class="activity-row activity-record" type="button" data-detail="failed"><span><strong>release-notes.md</strong><small>96 KB</small></span><span>发送</span><span class="status-label status-label-failed">已取消</span><span>昨天 08:47</span><span aria-hidden="true">→</span></button>
+            </div>
+            <div class="detail-panel" id="detail-panel" hidden>
+              <div><p class="eyebrow">传输详情</p><h2 id="detail-title">report.pdf</h2><p id="detail-copy">文件已经完成校验并原子提交到目标目录。</p></div>
+              <button class="text-button" id="close-detail" type="button">收起 <span aria-hidden="true">×</span></button>
+            </div>
+          </section>
+
+          <section class="view" data-panel="settings" aria-labelledby="settings-title" hidden>
+            <div class="view-heading">
+              <div>
+                <p class="eyebrow accent">保持可控</p>
+                <h1 id="settings-title">传输设置</h1>
+                <p class="lede">选择工作区的默认行为。修改会立即保存在本机。</p>
+              </div>
+              <span class="transport-badge"><span class="status-dot" aria-hidden="true"></span>本机配置</span>
+            </div>
+            <form class="settings-form" id="settings-form">
+              <fieldset>
+                <legend>工作区偏好</legend>
+                <label class="toggle-row" for="clipboard-toggle"><span><strong>复制票据到剪贴板</strong><small>发送完成后自动复制一次性票据。</small></span><input id="clipboard-toggle" name="clipboard" type="checkbox" checked /><span class="toggle-control" aria-hidden="true"></span></label>
+                <label class="toggle-row" for="recovery-toggle"><span><strong>保留可恢复缓存</strong><small>保留已确认分块，应用重启后继续接收。</small></span><input id="recovery-toggle" name="recovery" type="checkbox" checked /><span class="toggle-control" aria-hidden="true"></span></label>
+                <label class="toggle-row" for="relay-toggle"><span><strong>允许 Relay 回退</strong><small>直连受限时使用配置的中继路径。</small></span><input id="relay-toggle" name="relay" type="checkbox" /><span class="toggle-control" aria-hidden="true"></span></label>
+              </fieldset>
+              <div class="settings-footer"><span class="save-state" id="save-state" role="status">设置已保存</span><button class="primary-button" type="submit">保存设置</button></div>
+            </form>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <script src="./app.js" defer></script>
+  </body>
+</html>
