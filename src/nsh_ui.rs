@@ -469,9 +469,23 @@ fn activity(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
     view()
         .gap_6()
         .child(
-            text("活动记录")
-                .text_4xl()
-                .font_weight(FontWeight::SEMIBOLD),
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    text("活动记录")
+                        .text_4xl()
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(
+                    button()
+                        .on_press(|| {
+                            host_post("nsh.action", serde_json::json!({"action": "clear_history"}))
+                        })
+                        .py_2()
+                        .child(text("清除已完成").text_color(ACCENT)),
+                ),
         )
         .child(text("最近的传输结果").text_base().text_color(MUTED))
         .child(
@@ -485,6 +499,17 @@ fn activity(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
             })
             .text_base()
             .text_color(FOREGROUND),
+        )
+        .child(
+            button()
+                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "diagnostics"})))
+                .py_2()
+                .child(text("查看诊断").text_color(ACCENT)),
+        )
+        .child(
+            text(move || snapshot.with(|value| value.diagnostics.clone()))
+                .text_xs()
+                .text_color(MUTED),
         )
 }
 

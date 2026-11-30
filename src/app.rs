@@ -47,10 +47,6 @@ mod app_actions;
 )]
 #[path = "app_diagnostics.rs"]
 mod app_diagnostics;
-#[expect(
-    dead_code,
-    reason = "Event projection is retained for the adapter migration."
-)]
 #[path = "app_events.rs"]
 mod app_events;
 #[expect(

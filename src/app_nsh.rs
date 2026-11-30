@@ -33,6 +33,7 @@ impl AlterSendmeApp {
                 .map(|entry| entry.path.clone())
                 .filter(|path| !path.is_empty())
                 .collect(),
+            diagnostics: self.diagnostics.clone().unwrap_or_default(),
         };
         let Ok(value) = serde_json::to_value(snapshot) else {
             return;
@@ -55,6 +56,8 @@ impl AlterSendmeApp {
             "copy_ticket" => self.copy_ticket(cx),
             "toggle_recovery" => self.toggle_receive_cache(cx),
             "toggle_relay" => self.cycle_relay(cx),
+            "clear_history" => self.clear_history(cx),
+            "diagnostics" => self.run_diagnostics(cx),
             "stop" => {
                 if self.send_phase.is_active() {
                     self.stop_sharing(cx);
