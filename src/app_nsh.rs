@@ -23,6 +23,16 @@ impl AlterSendmeApp {
                 .processed
                 .max(self.receive_progress.processed),
             total: self.send_progress.total.max(self.receive_progress.total),
+            cache_enabled: self.preferences.receive_cache_enabled,
+            relay_enabled: self.preferences.relay != "disabled",
+            recent_history: self
+                .history
+                .iter()
+                .rev()
+                .take(5)
+                .map(|entry| entry.path.clone())
+                .filter(|path| !path.is_empty())
+                .collect(),
         };
         let Ok(value) = serde_json::to_value(snapshot) else {
             return;
@@ -42,6 +52,8 @@ impl AlterSendmeApp {
             }
             "start_receive" => self.begin_or_retry_receiving(cx),
             "copy_ticket" => self.copy_ticket(cx),
+            "toggle_recovery" => self.toggle_receive_cache(cx),
+            "toggle_relay" => self.cycle_relay(cx),
             "stop_send" => self.stop_sharing(cx),
             "stop_receive" => self.stop_receiving(cx),
             "new_transfer" => self.new_transfer(cx),

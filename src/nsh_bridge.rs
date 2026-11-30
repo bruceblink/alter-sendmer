@@ -22,6 +22,9 @@ pub(crate) struct NshSnapshot {
     pub receive_phase: String,
     pub processed: u64,
     pub total: u64,
+    pub cache_enabled: bool,
+    pub relay_enabled: bool,
+    pub recent_history: Vec<String>,
 }
 
 /// 封装 AppView host.send，避免传输状态模块依赖 NSH 具体对象。
@@ -53,6 +56,9 @@ mod tests {
             receive_phase: "Idle".to_owned(),
             processed: 4,
             total: 8,
+            cache_enabled: true,
+            relay_enabled: false,
+            recent_history: vec!["archive.tar".to_owned()],
         };
         let encoded = serde_json::to_value(&snapshot).expect("snapshot serializes");
         let decoded: NshSnapshot = serde_json::from_value(encoded).expect("snapshot parses");

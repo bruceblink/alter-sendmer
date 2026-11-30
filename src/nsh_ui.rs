@@ -34,11 +34,15 @@ pub fn AlterSendmerShell() -> impl IntoElement {
     let relay = signal(false);
     let ticket_signal = ticket;
     let snapshot_signal = snapshot;
+    let recovery_signal = recovery;
+    let relay_signal = relay;
     on_host_event("nsh.state", move |value| {
         if let Ok(next) = serde_json::from_value::<NshSnapshot>(value.clone()) {
             if ticket_signal.get().is_empty() && !next.ticket.is_empty() {
                 ticket_signal.set(next.ticket.clone());
             }
+            recovery_signal.set(next.cache_enabled);
+            relay_signal.set(next.relay_enabled);
             snapshot_signal.set(next);
         }
     });
@@ -66,7 +70,10 @@ pub fn AlterSendmerShell() -> impl IntoElement {
                                 move || screen.get() == Screen::Workspace,
                                 move || workspace(ticket, snapshot),
                             ))
-                            .child(when(move || screen.get() == Screen::Activity, activity))
+                            .child(when(
+                                move || screen.get() == Screen::Activity,
+                                move || activity(snapshot),
+                            ))
                             .child(when(
                                 move || screen.get() == Screen::Settings,
                                 move || settings(clipboard, recovery, relay),
@@ -444,41 +451,7 @@ fn live_transfer_row(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
         )
 }
 
-fn transfer_row(
-    name: &'static str,
-    detail: &'static str,
-    progress: &'static str,
-    state: &'static str,
-) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .gap_4()
-        .py_4()
-        .border_t_1()
-        .border_color(BORDER)
-        .child(
-            view()
-                .w(px(56.0))
-                .h(px(56.0))
-                .items_center()
-                .justify_center()
-                .rounded_lg()
-                .bg(SELECTED)
-                .child(text("FILE").text_xs()),
-        )
-        .child(
-            view()
-                .flex_1()
-                .gap_1()
-                .child(text(name).font_weight(FontWeight::SEMIBOLD))
-                .child(text(detail).text_sm().text_color(MUTED))
-                .child(text(progress).text_xs().text_color(ACCENT)),
-        )
-        .child(text(state).text_sm().text_color(ACCENT))
-}
-
-fn activity() -> impl IntoElement {
+fn activity(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
     view()
         .gap_6()
         .child(
@@ -487,8 +460,18 @@ fn activity() -> impl IntoElement {
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .child(text("最近的传输结果").text_base().text_color(MUTED))
-        .child(transfer_row("report.pdf", "发送 · 12.4 MB", "完成", "完成"))
-        .child(transfer_row("archive.tar", "接收 · 2.1 GB", "完成", "完成"))
+        .child(
+            text(move || {
+                let entries = snapshot.with(|value| value.recent_history.clone());
+                if entries.is_empty() {
+                    "暂无已完成传输".to_owned()
+                } else {
+                    entries.join("\n")
+                }
+            })
+            .text_base()
+            .text_color(FOREGROUND),
+        )
 }
 
 fn settings(
@@ -504,14 +487,34 @@ fn settings(
                 .text_4xl()
                 .font_weight(FontWeight::SEMIBOLD),
         )
-        .child(setting_row("复制票据到剪贴板", clipboard))
-        .child(setting_row("保留可恢复缓存", recovery))
-        .child(setting_row("允许 Relay 回退", relay))
+        .child(setting_row(
+            "复制票据到剪贴板",
+            clipboard,
+            "copy_ticket",
+            false,
+        ))
+        .child(setting_row(
+            "保留可恢复缓存",
+            recovery,
+            "toggle_recovery",
+            true,
+        ))
+        .child(setting_row("允许 Relay 回退", relay, "toggle_relay", true))
 }
 
-fn setting_row(label: &'static str, value: Signal<bool>) -> impl IntoElement {
+fn setting_row(
+    label: &'static str,
+    value: Signal<bool>,
+    action: &'static str,
+    toggle: bool,
+) -> impl IntoElement {
     button()
-        .on_press(move || value.update(|current| *current = !*current))
+        .on_press(move || {
+            host_post("nsh.action", serde_json::json!({"action": action}));
+            if toggle {
+                value.update(|current| *current = !*current);
+            }
+        })
         .flex_row()
         .items_center()
         .justify_between()
