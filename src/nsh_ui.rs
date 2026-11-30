@@ -76,7 +76,7 @@ pub fn AlterSendmerShell() -> impl IntoElement {
                             ))
                             .child(when(
                                 move || screen.get() == Screen::Settings,
-                                move || settings(clipboard, recovery, relay),
+                                move || settings(clipboard, recovery, relay, snapshot),
                             )),
                     ),
                 ),
@@ -511,12 +511,18 @@ fn activity(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
                 .text_xs()
                 .text_color(MUTED),
         )
+        .child(
+            text(move || snapshot.with(|value| value.latest_history_detail.clone()))
+                .text_sm()
+                .text_color(MUTED),
+        )
 }
 
 fn settings(
     clipboard: Signal<bool>,
     recovery: Signal<bool>,
     relay: Signal<bool>,
+    snapshot: Signal<NshSnapshot>,
 ) -> impl IntoElement {
     view()
         .max_w(px(720.0))
@@ -539,6 +545,11 @@ fn settings(
             true,
         ))
         .child(setting_row("允许 Relay 回退", relay, "toggle_relay", true))
+        .child(
+            text(move || snapshot.with(|value| value.status.clone()))
+                .text_sm()
+                .text_color(MUTED),
+        )
 }
 
 fn setting_row(

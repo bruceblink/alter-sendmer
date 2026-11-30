@@ -34,6 +34,11 @@ impl AlterSendmeApp {
                 .filter(|path| !path.is_empty())
                 .collect(),
             diagnostics: self.diagnostics.clone().unwrap_or_default(),
+            latest_history_detail: self
+                .history
+                .last()
+                .map(|entry| format!("{} · {} · {} bytes", entry.path, entry.outcome, entry.size))
+                .unwrap_or_default(),
         };
         let Ok(value) = serde_json::to_value(snapshot) else {
             return;
