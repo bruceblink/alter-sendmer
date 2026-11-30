@@ -3,42 +3,6 @@
 use super::*;
 
 impl AlterSendmeApp {
-    pub(crate) fn colors(&self, appearance: WindowAppearance) -> Palette {
-        let dark = match self.theme {
-            Theme::System => matches!(
-                appearance,
-                WindowAppearance::Dark | WindowAppearance::VibrantDark
-            ),
-            Theme::Dark => true,
-            Theme::Light => false,
-        };
-        if !dark {
-            Palette {
-                background: rgb(0xf2f5f9),
-                panel: rgb(0xffffff),
-                panel_alt: rgb(0xe7edf3),
-                text: rgb(0x17201b),
-                muted: rgb(0x617068),
-                border: rgb(0xd0d9d4),
-                accent: rgb(0x159447),
-                accent_alt: rgb(0x2675ce),
-                danger: rgb(0xb93c3c),
-            }
-        } else {
-            Palette {
-                background: rgb(0x191919),
-                panel: rgb(0x242424),
-                panel_alt: rgb(0x363636),
-                text: rgb(0xf5f7f6),
-                muted: rgb(0xa6b2ab),
-                border: rgb(0x484f4b),
-                accent: rgb(0x25d365),
-                accent_alt: rgb(0x4e9bea),
-                danger: rgb(0xf06b6b),
-            }
-        }
-    }
-
     pub(crate) fn copy(&self, key: &str) -> &'static str {
         if let Some(value) = self.locale.ui_copy(key) {
             return value;
@@ -58,14 +22,6 @@ impl AlterSendmeApp {
             (_, "theme") => "Theme",
             (_, "language") => "Language",
             _ => "",
-        }
-    }
-
-    pub(crate) fn theme_label(&self) -> String {
-        match self.theme {
-            Theme::System => self.text("theme.system"),
-            Theme::Dark => self.text("theme.dark"),
-            Theme::Light => self.text("theme.light"),
         }
     }
 

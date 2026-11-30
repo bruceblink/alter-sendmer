@@ -28,6 +28,10 @@ pub enum Locale {
     TraditionalChinese,
 }
 
+#[expect(
+    dead_code,
+    reason = "Locale labels remain for the staged NSH localization migration."
+)]
 impl Locale {
     /// Returns every locale supported by the original AlterSendme client.
     pub const fn all() -> &'static [Self] {

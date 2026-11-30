@@ -2,10 +2,13 @@
 
 mod app;
 mod locale;
+mod nsh_ui;
 mod transfer;
 mod updater;
 
 use gpui_kit::*;
+use nsh_core::prelude::{Registry, native_module};
+use nsh_platform_gpui::{App as NshApp, AppOptions as NshAppOptions, AppView, Root as NshRoot};
 use std::{
     borrow::Cow,
     time::{Duration, Instant},
@@ -23,12 +26,17 @@ impl AssetSource for AppAssets {
         }
     }
 
-    fn list(&self, _path: &str) -> anyhow::Result<Vec<SharedString>> {
+    fn list(&self, _path: &str) -> anyhow::Result<Vec<gpui_kit::SharedString>> {
         Ok(vec!["alter-sendme-mark.svg".into()])
     }
 }
 
 actions!(alter_sendmer, [Quit, Tab, TabPrev]);
+
+#[native_module("alter-sendmer/native")]
+fn native(registry: &mut Registry) {
+    registry.register::<nsh_ui::AlterSendmerShell>();
+}
 
 /// Starts the native window and installs the same quit bindings used by flash-shot.
 ///
@@ -53,6 +61,7 @@ pub fn run(_started_at: Instant) -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
     let _runtime_guard = runtime.enter();
+    nsh_platform_gpui::set_ui_sets(vec![nsh_base::registry()]);
     gpui_kit::application()
         .with_assets(AppAssets)
         .run(move |cx| {
@@ -77,7 +86,11 @@ pub fn run(_started_at: Instant) -> Result<(), Box<dyn std::error::Error>> {
             .detach();
 
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(size(px(1024.0), px(720.0)), cx)),
+                window_bounds: Some(WindowBounds::centered(
+                    None,
+                    size(px(1024.0), px(720.0)),
+                    cx,
+                )),
                 window_min_size: Some(size(px(760.0), px(560.0))),
                 is_resizable: true,
                 is_minimizable: true,
@@ -88,7 +101,21 @@ pub fn run(_started_at: Instant) -> Result<(), Box<dyn std::error::Error>> {
                 ..Default::default()
             };
             if let Err(error) = cx.open_window(options, move |window, cx| {
-                let app = cx.new(|cx| app::AlterSendmeApp::new(window, cx));
+                let nsh_view = cx.new(|cx| {
+                    let view = AppView::new(
+                        NshAppOptions {
+                            app_id: "top.likanug.alter-sendmer".into(),
+                            title: "AlterSendmer".into(),
+                            appearance: nsh_platform_gpui::Appearance::Dark,
+                            ..NshAppOptions::default()
+                        },
+                        window,
+                        cx,
+                    );
+                    view.load(NshApp::Rust(NshRoot::of::<nsh_ui::AlterSendmerShell>()));
+                    view
+                });
+                let app = cx.new(|cx| app::AlterSendmeApp::new(window, cx, nsh_view.clone()));
                 // Keep the entity alive until the app-level quit hook has drained transfer resources.
                 let app_for_quit = app.clone();
                 cx.on_app_quit(move |cx| {

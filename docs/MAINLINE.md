@@ -39,8 +39,8 @@ croc 的可吸收能力包括短口令、PAKE 邀请、relay fallback、代理�
 | A13.4 短口令与生态入口 | 评估 PAKE 邀请、浏览器接收、短文本和批量文件 | sendmer + AlterSendmer | 明确会话绑定、内容限制、浏览器权限、历史隐私和回退流程 | 先保存设计报告，不修改核心协议 |
 | A13.5 平台发布 | Windows、Linux、macOS ARM64 的视觉、安装和更新验收 | AlterSendmer | 原生窗口、最小窗口、高 DPI、签名包、更新失败恢复和三平台 CI 通过 | 发布资产独立回退 |
 
-当前先执行 A13.1。完成交互式原型和设计评审后，再进入生产 UI 代码。sendmer 侧继续推进
-R13.1/P13.1 的网络和恢复证据，两个项目的 UI 与核心传输边界保持稳定。
+当前先执行 A13.1。NSH 桌面切片已进入代码验证，完成交互式原型和设计评审后，再接入生产
+传输操作。sendmer 侧继续推进 R13.1/P13.1 的网络和恢复证据，两个项目的 UI 与核心传输边界保持稳定。
 
 ### A13.1.1 NSH 重做可行性评估
 
@@ -76,9 +76,32 @@ NSH 的收益集中在移动端和多平台 UI 复用。主要风险来自平台
 暂停/继续、取消、历史详情、设置保存和深色/浅色外观切换。布局已检查桌面默认窗口和 390x844
 移动宽度。交互数据仍是演示数据，生产接入时由 `Transfer Adapter` 替换为 sendmer 0.13.0 事件。
 
-进入 NSH vertical slice 前，按原型中的组件边界实现 `AppShell`、`WorkspaceNav`、`TransferComposer`、
-`TransferCard`、`TransferDetail` 和 `SettingsPanel`。先接入真实发送和接收适配器，再补充文件选择器、
+NSH vertical slice 的后续阶段按原型中的组件边界补齐 `TransferComposer`、`TransferCard`、
+`TransferDetail` 和 `SettingsPanel` 的真实传输状态。先接入真实发送和接收适配器，再补充文件选择器、
 剪贴板、持久缓存和诊断链路。原型保留为视觉与交互回归基线。
+
+### A13.1.3 NSH Rust 原生窗口切片
+
+本次切片将 `nsh-platform-gpui 0.7.2` 嵌入 AlterSendmer 的真实 GPUI 窗口。`src/nsh_ui.rs` 提供
+工作区、活动记录和传输设置三个页面，并覆盖票据输入校验、发送入口计数、接收确认、活动传输列表
+和设置切换。`gpui-kit` 升级到 `0.11.0` 并启用 `gpui-fast`，以匹配 NSH 的 GPUI 后端；旧的
+`app_send_view`、`app_receive_view`、`app_cards` 和 `app_render` 视图文件已删除，传输适配器和
+事件清理代码继续由 `AlterSendmeApp` 承担。
+
+本切片的交互数据是本地演示状态。按钮尚未直接启动真实 `send_handle` 或 `receive`，因此本阶段的
+验收对象是 NSH 组件加载、窗口布局、导航、输入和状态反馈。下一步应增加一个宿主事件通道，将真实
+sendmer 事件映射到 NSH 的传输卡片，再补充文件选择器、剪贴板、持久缓存和诊断链路。
+
+本地验收命令为：
+
+```text
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test --locked --workspace
+```
+
+原生窗口验收需要在可启动桌面环境中检查 1024x720 默认窗口、最小窗口、键盘导航、票据输入和三个
+页面切换。无桌面环境时，只能记录编译、静态检查和自动化测试结果，不能把无窗口结果写成视觉验收通过。
 
 ## 1. 术语表与命名约定
 
@@ -100,7 +123,8 @@ NSH 的收益集中在移动端和多平台 UI 复用。主要风险来自平台
 
 ## 2. 产品边界与当前基线
 
-本版 `AlterSendmer v0.8.0` 使用 crates.io 的 `sendmer 0.13.0` 和 `gpui-kit 0.10.0`。
+本版 `AlterSendmer v0.8.0` 使用 crates.io 的 `sendmer 0.13.0`、`gpui-kit 0.11.0` 和
+`nsh-platform-gpui 0.7.2`。
 自 `v0.7.0` 起，桌面客户端通过 GPUI Kit 加载原生平台后端。
 桌面客户端
 提供不依赖账号、服务器或云端存储的原生点对点文件传输。传输票据是 bearer capability：

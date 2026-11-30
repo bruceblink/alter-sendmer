@@ -348,3 +348,18 @@ impl AlterSendmeApp {
         self.status = self.status_text("stopped", "Transmission stopped");
     }
 }
+
+/// Forwards transfer events to the host state machine while NSH owns the visible surface.
+pub(crate) async fn pump_events(
+    entity: gpui_kit::WeakEntity<AlterSendmeApp>,
+    receiver: async_channel::Receiver<(u64, TransferEvent)>,
+    cx: &mut AsyncApp,
+) {
+    while let Ok((generation, event)) = receiver.recv().await {
+        let _ = entity.update(cx, |app, cx| {
+            if app.generation == generation {
+                app.apply_event(event, cx);
+            }
+        });
+    }
+}

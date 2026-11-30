@@ -283,6 +283,16 @@ impl Progress {
     }
 }
 
+/// Converts a progress percentage into a stable layout fraction for UI surfaces.
+pub(crate) fn progress_fraction(progress: &Progress) -> f32 {
+    (progress.percentage() / 100.0).clamp(0.0, 1.0)
+}
+
+/// Keeps navigation on the active workflow while a transfer is running.
+pub(crate) fn tabs_locked(send_phase: TransferPhase, receive_phase: TransferPhase) -> bool {
+    send_phase.is_active() || receive_phase.is_active()
+}
+
 /// Uses decimal units so the displayed value follows the speed unit used by sendmer events.
 pub(crate) fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];

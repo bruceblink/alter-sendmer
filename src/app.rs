@@ -3,13 +3,12 @@
 use crate::locale::Locale;
 use crate::transfer;
 use crate::updater::{self, AvailableUpdate};
-use async_channel::{Receiver, Sender};
+use async_channel::Sender;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AsyncApp, Context, ElementInputHandler, ExternalPaths, FocusHandle, FontWeight, KeyDownEvent,
-    PathPromptOptions, Render, Rgba, Role as A11yRole, Window, WindowAppearance, div, px, relative,
-    rgb, svg,
+    AsyncApp, Context, ExternalPaths, FocusHandle, PathPromptOptions, Render, Window, div,
 };
+use nsh_platform_gpui::AppView;
 use sendmer::{
     Role, SendHandle, SenderTransferStatus, TransferError, TransferEvent, TransferEventData,
     TransferPhase as CoreTransferPhase,
@@ -21,47 +20,64 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[expect(
+    dead_code,
+    reason = "The NSH slice will migrate these compatibility models incrementally."
+)]
 #[path = "app_model.rs"]
 mod app_model;
 use app_model::*;
+#[expect(
+    dead_code,
+    reason = "Recovery compatibility remains available to the transfer adapter."
+)]
 #[path = "recovery.rs"]
 mod recovery;
 use recovery::{ManifestSummary, RecoverySnapshot};
+#[expect(
+    dead_code,
+    reason = "Legacy transfer actions remain available during NSH migration."
+)]
 #[path = "app_actions.rs"]
 mod app_actions;
+#[expect(
+    dead_code,
+    reason = "Legacy diagnostics remain available during NSH migration."
+)]
 #[path = "app_diagnostics.rs"]
 mod app_diagnostics;
+#[expect(
+    dead_code,
+    reason = "Event projection is retained for the adapter migration."
+)]
 #[path = "app_events.rs"]
 mod app_events;
-#[path = "app_receive_view.rs"]
-mod app_receive_view;
-#[path = "app_send_view.rs"]
-mod app_send_view;
+#[expect(
+    dead_code,
+    reason = "Transfer commands remain the compatibility backend for NSH."
+)]
 #[path = "app_transfer.rs"]
 mod app_transfer;
-use app_receive_view::pump_events;
+use app_events::pump_events;
 #[path = "app_window_view.rs"]
 mod app_window_view;
 
+#[expect(
+    dead_code,
+    reason = "Persistence helpers cover the compatibility schema during migration."
+)]
 #[path = "app_persistence.rs"]
 mod app_persistence;
 use app_persistence::*;
 #[path = "app_input.rs"]
 mod app_input;
-#[path = "app_render.rs"]
-mod app_render;
-use app_render::*;
-#[path = "app_cards.rs"]
-mod app_cards;
-use app_cards::*;
 #[cfg(test)]
 #[path = "app_tests.rs"]
 mod app_tests;
 
 /// Owns all user-facing state and serializes async transfer completions by generation.
 pub struct AlterSendmeApp {
-    tab: Tab,
-    theme: Theme,
+    pub(crate) nsh_view: gpui_kit::Entity<AppView>,
     locale: Locale,
     send_phase: TransferPhase,
     receive_phase: TransferPhase,
@@ -87,8 +103,6 @@ pub struct AlterSendmeApp {
     completed_duration: Duration,
     transfer_started_at: Option<Instant>,
     event_sender: Sender<(u64, TransferEvent)>,
-    root_focus: FocusHandle,
-    ticket_focus: FocusHandle,
     upload_rate_focus: FocusHandle,
     upload_rate_input: String,
     upload_rate_selection: Range<usize>,
@@ -115,13 +129,15 @@ pub struct AlterSendmeApp {
 
 impl AlterSendmeApp {
     /// Creates a ready-to-use workspace and starts a lightweight event pump.
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        nsh_view: gpui_kit::Entity<AppView>,
+    ) -> Self {
         let (event_sender, event_receiver) = async_channel::unbounded();
         let save_path = directories::UserDirs::new()
             .and_then(|dirs| dirs.download_dir().map(PathBuf::from))
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        let root_focus = cx.focus_handle();
-        let ticket_focus = cx.focus_handle();
         let upload_rate_focus = cx.focus_handle();
         let preferences = load_preferences();
         let upload_rate_input = preferences
@@ -129,10 +145,8 @@ impl AlterSendmeApp {
             .map(|rate| rate.to_string())
             .unwrap_or_default();
         let recovery = load_recovery().unwrap_or_default();
-        window.focus(&root_focus, cx);
         let app = Self {
-            tab: Tab::Send,
-            theme: load_theme(),
+            nsh_view,
             locale: load_locale(),
             send_phase: TransferPhase::Idle,
             receive_phase: TransferPhase::Idle,
@@ -158,8 +172,6 @@ impl AlterSendmeApp {
             completed_duration: Duration::ZERO,
             transfer_started_at: None,
             event_sender,
-            root_focus,
-            ticket_focus,
             upload_rate_focus,
             upload_rate_selection: upload_rate_input.len()..upload_rate_input.len(),
             upload_rate_input,
