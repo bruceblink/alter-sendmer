@@ -364,6 +364,12 @@ fn receive_panel(ticket: Signal<String>, snapshot: Signal<NshSnapshot>) -> impl 
                 .child(text("开始接收").text_color(ACCENT)),
         )
         .child(
+            button()
+                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "choose_save"})))
+                .py_2()
+                .child(text("选择保存目录").text_color(ACCENT)),
+        )
+        .child(
             text(move || {
                 let error = snapshot.with(|value| value.error.clone());
                 if !error.is_empty() {
@@ -448,6 +454,14 @@ fn live_transfer_row(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
             })
             .text_sm()
             .text_color(ACCENT),
+        )
+        .child(
+            button()
+                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "stop"})))
+                .py_2()
+                .border_1()
+                .border_color(BORDER)
+                .child(text("停止").text_color(MUTED)),
         )
 }
 

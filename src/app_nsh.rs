@@ -51,9 +51,17 @@ impl AlterSendmeApp {
                 cx.notify();
             }
             "start_receive" => self.begin_or_retry_receiving(cx),
+            "choose_save" => self.choose_save_path(cx),
             "copy_ticket" => self.copy_ticket(cx),
             "toggle_recovery" => self.toggle_receive_cache(cx),
             "toggle_relay" => self.cycle_relay(cx),
+            "stop" => {
+                if self.send_phase.is_active() {
+                    self.stop_sharing(cx);
+                } else if self.receive_phase.is_active() {
+                    self.stop_receiving(cx);
+                }
+            }
             "stop_send" => self.stop_sharing(cx),
             "stop_receive" => self.stop_receiving(cx),
             "new_transfer" => self.new_transfer(cx),
