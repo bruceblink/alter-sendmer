@@ -127,6 +127,7 @@ impl AlterSendmeApp {
                 },
                 "Path selected",
             );
+            self.publish_nsh_state();
             cx.notify();
         }
     }

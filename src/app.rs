@@ -1,6 +1,7 @@
 //! GPUI workbench and its state machine.
 
 use crate::locale::Locale;
+use crate::nsh_bridge::{NshAction, NshEventSink};
 use crate::transfer;
 use crate::updater::{self, AvailableUpdate};
 use async_channel::Sender;
@@ -71,6 +72,8 @@ mod app_persistence;
 use app_persistence::*;
 #[path = "app_input.rs"]
 mod app_input;
+#[path = "app_nsh.rs"]
+mod app_nsh;
 #[cfg(test)]
 #[path = "app_tests.rs"]
 mod app_tests;
@@ -78,6 +81,7 @@ mod app_tests;
 /// Owns all user-facing state and serializes async transfer completions by generation.
 pub struct AlterSendmeApp {
     pub(crate) nsh_view: gpui_kit::Entity<AppView>,
+    nsh_events: NshEventSink,
     locale: Locale,
     send_phase: TransferPhase,
     receive_phase: TransferPhase,
@@ -133,6 +137,8 @@ impl AlterSendmeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
         nsh_view: gpui_kit::Entity<AppView>,
+        nsh_events: NshEventSink,
+        nsh_commands: async_channel::Receiver<NshAction>,
     ) -> Self {
         let (event_sender, event_receiver) = async_channel::unbounded();
         let save_path = directories::UserDirs::new()
@@ -147,6 +153,7 @@ impl AlterSendmeApp {
         let recovery = load_recovery().unwrap_or_default();
         let app = Self {
             nsh_view,
+            nsh_events,
             locale: load_locale(),
             send_phase: TransferPhase::Idle,
             receive_phase: TransferPhase::Idle,
@@ -196,6 +203,7 @@ impl AlterSendmeApp {
             recovery,
         };
         let entity = cx.entity().downgrade();
+        app.start_nsh_command_pump(nsh_commands, cx);
         cx.spawn(
             move |_this: gpui_kit::WeakEntity<Self>, cx: &mut AsyncApp| {
                 let mut cx = cx.clone();
@@ -207,6 +215,7 @@ impl AlterSendmeApp {
         // Match the legacy client by checking quietly on startup. Only an available update is
         // surfaced; offline and up-to-date startup checks stay out of the transfer workflow.
         cx.defer_in(window, |app, _, cx| app.check_for_updates(false, cx));
+        app.publish_nsh_state();
         app
     }
 }

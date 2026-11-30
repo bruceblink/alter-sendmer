@@ -148,6 +148,7 @@ impl AlterSendmeApp {
                 Err(error) => tracing::warn!(error = %error, "failed to persist recovery snapshot"),
             }
         }
+        self.publish_nsh_state();
         cx.notify();
     }
 

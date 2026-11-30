@@ -88,9 +88,9 @@ NSH vertical slice 的后续阶段按原型中的组件边界补齐 `TransferCom
 `app_send_view`、`app_receive_view`、`app_cards` 和 `app_render` 视图文件已删除，传输适配器和
 事件清理代码继续由 `AlterSendmeApp` 承担。
 
-本切片的交互数据是本地演示状态。按钮尚未直接启动真实 `send_handle` 或 `receive`，因此本阶段的
-验收对象是 NSH 组件加载、窗口布局、导航、输入和状态反馈。下一步应增加一个宿主事件通道，将真实
-sendmer 事件映射到 NSH 的传输卡片，再补充文件选择器、剪贴板、持久缓存和诊断链路。
+本切片已通过 NSH host channel 接入现有传输适配器。选择文件、开始发送、设置票据、开始接收、停止
+和复制票据动作由宿主执行，`nsh.state` 快照把选择结果、票据、阶段、进度、状态和错误回传到 NSH
+页面。真实传输仍由 sendmer 0.13.0 负责，下一步补充保存目录选择、历史记录详情和诊断页面的状态映射。
 
 本地验收命令为：
 

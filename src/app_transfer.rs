@@ -115,6 +115,7 @@ impl AlterSendmeApp {
                 self.status = self.status_text("transfer_failed", "Sharing failed");
             }
         }
+        self.publish_nsh_state();
         cx.notify();
     }
 
@@ -466,6 +467,7 @@ impl AlterSendmeApp {
                 self.status = self.status_text("receive_failed", "Receive failed");
             }
         }
+        self.publish_nsh_state();
         cx.notify();
     }
 

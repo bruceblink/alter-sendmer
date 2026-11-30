@@ -1,5 +1,6 @@
 //! NSH 原生传输工作区的首个生产切片。
 
+use crate::nsh_bridge::NshSnapshot;
 use nsh_base::{button, input};
 use nsh_core::prelude::*;
 
@@ -21,17 +22,26 @@ enum Screen {
     Settings,
 }
 
-/// 原生工作区根组件。传输引擎仍由 AlterSendmeApp 宿主管理，后续切片通过 host channel 接入事件。
+/// 原生工作区根组件。传输引擎由 AlterSendmeApp 宿主管理，页面通过 host channel 发送动作并接收快照。
 #[component]
 pub fn AlterSendmerShell() -> impl IntoElement {
     let screen = signal(Screen::Workspace);
     let appearance = signal(Appearance::Dark);
     let ticket = signal(String::new());
-    let message = signal(String::new());
-    let selected_count = signal(0_u32);
+    let snapshot = signal(NshSnapshot::default());
     let clipboard = signal(true);
     let recovery = signal(true);
     let relay = signal(false);
+    let ticket_signal = ticket;
+    let snapshot_signal = snapshot;
+    on_host_event("nsh.state", move |value| {
+        if let Ok(next) = serde_json::from_value::<NshSnapshot>(value.clone()) {
+            if ticket_signal.get().is_empty() && !next.ticket.is_empty() {
+                ticket_signal.set(next.ticket.clone());
+            }
+            snapshot_signal.set(next);
+        }
+    });
 
     view()
         .flex_1()
@@ -54,7 +64,7 @@ pub fn AlterSendmerShell() -> impl IntoElement {
                             .gap_8()
                             .child(when(
                                 move || screen.get() == Screen::Workspace,
-                                move || workspace(ticket, message, selected_count),
+                                move || workspace(ticket, snapshot),
                             ))
                             .child(when(move || screen.get() == Screen::Activity, activity))
                             .child(when(
@@ -180,11 +190,7 @@ fn nav_button(label: &'static str, target: Screen, screen: Signal<Screen>) -> im
         .child(text(label).text_color(FOREGROUND))
 }
 
-fn workspace(
-    ticket: Signal<String>,
-    message: Signal<String>,
-    selected_count: Signal<u32>,
-) -> impl IntoElement {
+fn workspace(ticket: Signal<String>, snapshot: Signal<NshSnapshot>) -> impl IntoElement {
     view()
         .gap_8()
         .child(
@@ -206,13 +212,13 @@ fn workspace(
             view()
                 .flex_row()
                 .gap_4()
-                .child(send_panel(selected_count))
-                .child(receive_panel(ticket, message)),
+                .child(send_panel(snapshot))
+                .child(receive_panel(ticket, snapshot)),
         )
-        .child(active_transfers())
+        .child(active_transfers(snapshot))
 }
 
-fn send_panel(selected_count: Signal<u32>) -> impl IntoElement {
+fn send_panel(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
     view()
         .flex_1()
         .gap_4()
@@ -233,16 +239,63 @@ fn send_panel(selected_count: Signal<u32>) -> impl IntoElement {
         )
         .child(
             button()
-                .on_press(move || selected_count.update(|count| *count += 1))
+                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "choose_send"})))
                 .mt_8()
                 .py_4()
                 .rounded_lg()
                 .bg(ACCENT)
                 .child(
-                    text(move || format!("选择文件或目录 · {} 个项目", selected_count.get()))
-                        .text_color(ACCENT_FOREGROUND)
-                        .font_weight(FontWeight::SEMIBOLD),
+                    text(move || {
+                        if snapshot.with(|value| value.selected_name.is_empty()) {
+                            "选择文件或目录"
+                        } else {
+                            "重新选择文件或目录"
+                        }
+                    })
+                    .text_color(ACCENT_FOREGROUND)
+                    .font_weight(FontWeight::SEMIBOLD),
                 ),
+        )
+        .child(
+            text(move || {
+                let name = snapshot.with(|value| value.selected_name.clone());
+                if name.is_empty() {
+                    "尚未选择内容".to_owned()
+                } else {
+                    format!("已选择：{name}")
+                }
+            })
+            .text_xs()
+            .text_color(MUTED),
+        )
+        .child(
+            button()
+                .disabled(move || snapshot.with(|value| value.selected_name.is_empty()))
+                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "start_send"})))
+                .py_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(ACCENT)
+                .child(text("开始发送").text_color(ACCENT)),
+        )
+        .child(
+            text(move || {
+                let ticket = snapshot.with(|value| value.ticket.clone());
+                if ticket.is_empty() {
+                    "选择内容后生成接收票据".to_owned()
+                } else {
+                    format!("接收票据：{ticket}")
+                }
+            })
+            .text_xs()
+            .text_color(MUTED),
+        )
+        .child(
+            button()
+                .disabled(move || snapshot.with(|value| value.ticket.is_empty()))
+                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "copy_ticket"})))
+                .py_2()
+                .child(text("复制票据").text_color(ACCENT)),
         )
         .child(
             text("支持拖放，文件不会经过云端存储")
@@ -251,7 +304,7 @@ fn send_panel(selected_count: Signal<u32>) -> impl IntoElement {
         )
 }
 
-fn receive_panel(ticket: Signal<String>, message: Signal<String>) -> impl IntoElement {
+fn receive_panel(ticket: Signal<String>, snapshot: Signal<NshSnapshot>) -> impl IntoElement {
     view()
         .flex_1()
         .gap_4()
@@ -274,7 +327,13 @@ fn receive_panel(ticket: Signal<String>, message: Signal<String>) -> impl IntoEl
         .child(
             input()
                 .value(ticket)
-                .on_change(move |value: &str| ticket.set(value.to_owned()))
+                .on_change(move |value: &str| {
+                    ticket.set(value.to_owned());
+                    host_post(
+                        "nsh.action",
+                        serde_json::json!({"action": "set_ticket", "value": value}),
+                    );
+                })
                 .placeholder("例如 7g4m-2q8k-…")
                 .auto_correct(false)
                 .auto_capitalize(AutoCapitalize::None)
@@ -288,17 +347,30 @@ fn receive_panel(ticket: Signal<String>, message: Signal<String>) -> impl IntoEl
         .child(
             button()
                 .disabled(move || ticket.with(|value| value.trim().len() < 8))
-                .on_press(move || message.set("票据已校验，接收任务已加入活动列表。".to_owned()))
+                .on_press(|| {
+                    host_post("nsh.action", serde_json::json!({"action": "start_receive"}))
+                })
                 .py_3()
                 .rounded_lg()
                 .border_1()
                 .border_color(ACCENT)
                 .child(text("开始接收").text_color(ACCENT)),
         )
-        .child(text(move || message.get()).text_xs().text_color(MUTED))
+        .child(
+            text(move || {
+                let error = snapshot.with(|value| value.error.clone());
+                if !error.is_empty() {
+                    error
+                } else {
+                    snapshot.with(|value| value.status.clone())
+                }
+            })
+            .text_xs()
+            .text_color(MUTED),
+        )
 }
 
-fn active_transfers() -> impl IntoElement {
+fn active_transfers(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
     view()
         .gap_4()
         .child(
@@ -306,18 +378,70 @@ fn active_transfers() -> impl IntoElement {
                 .text_2xl()
                 .font_weight(FontWeight::SEMIBOLD),
         )
-        .child(transfer_row(
-            "design-kit.zip",
-            "发送给 Lin · 1.8 GB",
-            "68%",
-            "传输中",
-        ))
-        .child(transfer_row(
-            "camera-roll / 24 files",
-            "接收自 Zane · 428 MB",
-            "32%",
-            "恢复中",
-        ))
+        .child(live_transfer_row(snapshot))
+}
+
+fn live_transfer_row(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap_4()
+        .py_4()
+        .border_t_1()
+        .border_color(BORDER)
+        .child(
+            view()
+                .w(px(56.0))
+                .h(px(56.0))
+                .items_center()
+                .justify_center()
+                .rounded_lg()
+                .bg(SELECTED)
+                .child(text("LIVE").text_xs()),
+        )
+        .child(
+            view()
+                .flex_1()
+                .gap_1()
+                .child(text(move || {
+                    let selected = snapshot.with(|value| value.selected_name.clone());
+                    if selected.is_empty() {
+                        "等待新的传输".to_owned()
+                    } else {
+                        selected
+                    }
+                }))
+                .child(
+                    text(move || snapshot.with(|value| value.status.clone()))
+                        .text_sm()
+                        .text_color(MUTED),
+                )
+                .child(
+                    text(move || {
+                        let (processed, total) =
+                            snapshot.with(|value| (value.processed, value.total));
+                        processed
+                            .saturating_mul(100)
+                            .checked_div(total)
+                            .map_or_else(|| "0%".to_owned(), |percentage| format!("{percentage}%"))
+                    })
+                    .text_xs()
+                    .text_color(ACCENT),
+                ),
+        )
+        .child(
+            text(move || {
+                snapshot.with(|value| {
+                    if !value.send_phase.is_empty() {
+                        value.send_phase.clone()
+                    } else {
+                        value.receive_phase.clone()
+                    }
+                })
+            })
+            .text_sm()
+            .text_color(ACCENT),
+        )
 }
 
 fn transfer_row(

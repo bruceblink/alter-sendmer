@@ -2,6 +2,7 @@
 
 mod app;
 mod locale;
+mod nsh_bridge;
 mod nsh_ui;
 mod transfer;
 mod updater;
@@ -11,6 +12,7 @@ use nsh_core::prelude::{Registry, native_module};
 use nsh_platform_gpui::{App as NshApp, AppOptions as NshAppOptions, AppView, Root as NshRoot};
 use std::{
     borrow::Cow,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -115,7 +117,30 @@ pub fn run(_started_at: Instant) -> Result<(), Box<dyn std::error::Error>> {
                     view.load(NshApp::Rust(NshRoot::of::<nsh_ui::AlterSendmerShell>()));
                     view
                 });
-                let app = cx.new(|cx| app::AlterSendmeApp::new(window, cx, nsh_view.clone()));
+                let host = nsh_view.update(cx, |view, _| view.host());
+                let (nsh_commands, nsh_command_receiver) = async_channel::unbounded();
+                host.handle("nsh.action", move |call| {
+                    match serde_json::from_value::<nsh_bridge::NshAction>(call.data().clone()) {
+                        Ok(action) => {
+                            let _ = nsh_commands.try_send(action);
+                        }
+                        Err(error) => {
+                            tracing::warn!(error = %error, "ignored malformed NSH action");
+                        }
+                    }
+                });
+                let nsh_events = Arc::new(move |name: &str, value: serde_json::Value| {
+                    let _ = host.send(name.to_owned(), value);
+                });
+                let app = cx.new(|cx| {
+                    app::AlterSendmeApp::new(
+                        window,
+                        cx,
+                        nsh_view.clone(),
+                        nsh_events.clone(),
+                        nsh_command_receiver,
+                    )
+                });
                 // Keep the entity alive until the app-level quit hook has drained transfer resources.
                 let app_for_quit = app.clone();
                 cx.on_app_quit(move |cx| {
