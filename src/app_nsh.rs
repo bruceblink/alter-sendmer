@@ -12,6 +12,7 @@ impl AlterSendmeApp {
                 .as_ref()
                 .and_then(|path| path.file_name())
                 .map(|name| name.to_string_lossy().to_string())
+                .or_else(|| self.receive_files.first().cloned())
                 .unwrap_or_default(),
             ticket: self.ticket.clone().unwrap_or_default(),
             status: self.status.clone(),
@@ -30,8 +31,8 @@ impl AlterSendmeApp {
                 .iter()
                 .rev()
                 .take(5)
-                .map(|entry| entry.path.clone())
-                .filter(|path| !path.is_empty())
+                .filter(|entry| !entry.path.is_empty())
+                .map(|entry| format!("{} · {} · {} bytes", entry.path, entry.outcome, entry.size))
                 .collect(),
             diagnostics: self.diagnostics.clone().unwrap_or_default(),
             latest_history_detail: self
