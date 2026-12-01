@@ -27,6 +27,31 @@ pub(crate) struct NshSnapshot {
     pub recent_history: Vec<String>,
     pub diagnostics: String,
     pub latest_history_detail: String,
+    pub active_transfers: Vec<NshTransferSnapshot>,
+    pub history_entries: Vec<NshHistorySnapshot>,
+}
+
+/// 活动传输在页面上的稳定显示字段，不携带票据或本地绝对路径。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub(crate) struct NshTransferSnapshot {
+    pub name: String,
+    pub direction: String,
+    pub size: String,
+    pub percentage: u8,
+    pub detail: String,
+    pub status: String,
+    pub action: String,
+}
+
+/// 历史记录的可视化字段，供工作区摘要和活动表格共同使用。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub(crate) struct NshHistorySnapshot {
+    pub name: String,
+    pub size: String,
+    pub direction: String,
+    pub outcome: String,
+    pub timestamp: String,
+    pub detail: String,
 }
 
 /// 封装 AppView host.send，避免传输状态模块依赖 NSH 具体对象。
@@ -63,6 +88,8 @@ mod tests {
             recent_history: vec!["archive.tar".to_owned()],
             diagnostics: String::new(),
             latest_history_detail: String::new(),
+            active_transfers: Vec::new(),
+            history_entries: Vec::new(),
         };
         let encoded = serde_json::to_value(&snapshot).expect("snapshot serializes");
         let decoded: NshSnapshot = serde_json::from_value(encoded).expect("snapshot parses");

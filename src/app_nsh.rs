@@ -1,7 +1,7 @@
 //! AlterSendmer 宿主与 NSH 页面之间的状态同步和动作分发。
 
 use super::*;
-use crate::nsh_bridge::{NshAction, NshSnapshot};
+use crate::nsh_bridge::{NshAction, NshHistorySnapshot, NshSnapshot, NshTransferSnapshot};
 
 impl AlterSendmeApp {
     /// Publishes the small state surface required by the NSH workspace.
@@ -40,11 +40,75 @@ impl AlterSendmeApp {
                 .last()
                 .map(|entry| format!("{} · {} · {} bytes", entry.path, entry.outcome, entry.size))
                 .unwrap_or_default(),
+            active_transfers: self.nsh_active_transfers(),
+            history_entries: self.nsh_history_entries(),
         };
         let Ok(value) = serde_json::to_value(snapshot) else {
             return;
         };
         (self.nsh_events)("nsh.state", value);
+    }
+
+    fn nsh_active_transfers(&self) -> Vec<NshTransferSnapshot> {
+        [
+            self.nsh_transfer_snapshot(Role::Sender),
+            self.nsh_transfer_snapshot(Role::Receiver),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    fn nsh_transfer_snapshot(&self, role: Role) -> Option<NshTransferSnapshot> {
+        let (phase, progress, name, direction, action) = match role {
+            Role::Sender => (
+                self.send_phase,
+                &self.send_progress,
+                self.selected_path
+                    .as_ref()
+                    .and_then(|path| path.file_name())
+                    .map(|value| value.to_string_lossy().to_string()),
+                "发送",
+                "stop_send",
+            ),
+            Role::Receiver => (
+                self.receive_phase,
+                &self.receive_progress,
+                self.receive_files.first().cloned(),
+                "接收",
+                "stop_receive",
+            ),
+        };
+        phase.is_active().then(|| NshTransferSnapshot {
+            name: name.unwrap_or_else(|| "正在准备传输".to_owned()),
+            direction: direction.to_owned(),
+            size: format_bytes(progress.total),
+            percentage: progress.percentage().round() as u8,
+            detail: progress.transfer_stats_label(),
+            status: self.status.clone(),
+            action: action.to_owned(),
+        })
+    }
+
+    fn nsh_history_entries(&self) -> Vec<NshHistorySnapshot> {
+        self.history
+            .iter()
+            .rev()
+            .take(5)
+            .filter(|entry| !entry.path.is_empty())
+            .map(|entry| NshHistorySnapshot {
+                name: entry.path.clone(),
+                size: format_bytes(entry.size),
+                direction: if entry.role == "sender" {
+                    "发送".to_owned()
+                } else {
+                    "接收".to_owned()
+                },
+                outcome: history_outcome_label(&entry.outcome).to_owned(),
+                timestamp: entry.date.clone(),
+                detail: history_detail(entry),
+            })
+            .collect()
     }
 
     /// Dispatches one NSH action through the existing transfer adapter.
@@ -100,5 +164,22 @@ impl AlterSendmeApp {
             }
         })
         .detach();
+    }
+}
+
+fn history_outcome_label(outcome: &str) -> &'static str {
+    match outcome {
+        "completed" => "完成",
+        "cancelled" => "已取消",
+        "failed" => "失败",
+        _ => "已结束",
+    }
+}
+
+fn history_detail(entry: &HistoryEntry) -> String {
+    if let Some(code) = entry.error_code.as_deref() {
+        format!("{} · {code}", history_outcome_label(&entry.outcome))
+    } else {
+        format!("{} · 已完成校验", history_outcome_label(&entry.outcome))
     }
 }
