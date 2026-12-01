@@ -114,6 +114,7 @@ pub fn run(_started_at: Instant) -> Result<(), Box<dyn std::error::Error>> {
                         window,
                         cx,
                     );
+                    view.on_error(|error| tracing::error!(error = %error, "NSH surface error"));
                     view.load(NshApp::Rust(NshRoot::of::<nsh_ui::AlterSendmerShell>()));
                     view
                 });
