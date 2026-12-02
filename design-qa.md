@@ -142,6 +142,14 @@ different CJK heading weight. These are actionable visual findings and remain op
 corrected and recaptured. This round does not pass visual acceptance or native functional
 acceptance. macOS has no screenshots from this round because its inspection helper failed.
 
+The next Windows symbol patch uses Segoe UI Symbol only for the diagonal-arrow and wave
+symbols. Other platforms retain their existing font path. The reference capture now records
+Chromium's actually rendered platform fonts through read-only CDP inspection; the Windows
+driver records installed font families and available styles. CJK font changes must follow
+that evidence. Neither a guessed font family nor a larger global weight is a verified fix.
+Run 46993671378 stopped at a component-helper rustfmt difference and produced no new native
+or font evidence; that formatting correction does not itself establish visual acceptance.
+
 ### Final candidate
 
 Use `scripts/capture-prototype-reference.py`, `scripts/capture-native-pages.py`, and

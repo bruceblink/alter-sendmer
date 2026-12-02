@@ -245,6 +245,13 @@ fn nav_button(
     workspace_scroll: ElementRef,
     (key, id, symbol, target): (&'static str, &'static str, &'static str, Screen),
 ) -> impl IntoElement {
+    let symbol_text = text(symbol);
+    #[cfg(windows)]
+    let symbol_text = if matches!(symbol, "↗" | "≋") {
+        symbol_text.font_family("Segoe UI Symbol")
+    } else {
+        symbol_text
+    };
     button()
         .test_id(id)
         .accessibility_label(move || Some(tr(snapshot, key).into()))
@@ -282,7 +289,7 @@ fn nav_button(
                 .bg(SELECTED)
         })
         .child(
-            text(symbol)
+            symbol_text
                 .w(px(20.0))
                 .flex_shrink_0()
                 .text_center()

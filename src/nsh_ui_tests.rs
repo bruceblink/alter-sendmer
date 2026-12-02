@@ -162,11 +162,9 @@ impl Workspace {
     }
 
     fn find_id(&self, test_id: &str) -> Option<NodeId> {
-        self.nodes
-            .iter()
-            .find_map(|(id, node)| {
-                (node.test_id.as_deref() == Some(test_id) && self.mounted(*id)).then_some(*id)
-            })
+        self.nodes.iter().find_map(|(id, node)| {
+            (node.test_id.as_deref() == Some(test_id) && self.mounted(*id)).then_some(*id)
+        })
     }
 
     fn id(&self, test_id: &str) -> NodeId {

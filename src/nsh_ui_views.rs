@@ -148,6 +148,11 @@ fn has_send_source(snapshot: &NshSnapshot) -> bool {
 }
 
 fn source_chooser(snapshot: Signal<NshSnapshot>, choosing: Signal<bool>) -> impl IntoElement {
+    #[cfg(windows)]
+    let label = text(move || format!("{} ", tr(snapshot, "workspace.chooseSource")))
+        .child(text("↗").font_family("Segoe UI Symbol"));
+    #[cfg(not(windows))]
+    let label = text(move || format!("{} ↗", tr(snapshot, "workspace.chooseSource")));
     button()
         .test_id("choose-source")
         .accessibility_label(move || Some(tr(snapshot, "workspace.chooseSource").into()))
@@ -171,7 +176,7 @@ fn source_chooser(snapshot: Signal<NshSnapshot>, choosing: Signal<bool>) -> impl
         .items_center()
         .justify_center()
         .child(
-            text(move || format!("{} ↗", tr(snapshot, "workspace.chooseSource")))
+            label
                 .text_size(px(13.12))
                 .line_height(px(19.68))
                 .font_weight(FontWeight::BOLD)
