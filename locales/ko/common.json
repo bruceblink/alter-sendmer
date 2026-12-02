@@ -100,5 +100,15 @@
     "receiveFailedDesc": "파일을 받을 수 없습니다",
     "openFolderFailed": "폴더 열기 실패",
     "openFolderFailedDesc": "다운로드 폴더를 열 수 없습니다"
+  },
+  "workspace": {
+    "title": "전송 작업 공간",
+    "trustNotice": "티켓은 신뢰하는 사람에게만 공유하세요. 티켓을 가진 사람은 파일을 요청할 수 있습니다.",
+    "emptyActive": "진행 중인 전송이 없습니다",
+    "result": "전송 결과",
+    "details": "자세히",
+    "clearHistoryPrompt": "이 기기의 전송 기록을 지울까요? 파일은 삭제되지 않습니다.",
+    "keepHistory": "기록 유지",
+    "installUpdate": "업데이트 설치"
   }
 }

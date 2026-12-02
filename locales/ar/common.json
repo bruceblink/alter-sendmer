@@ -100,5 +100,15 @@
     "receiveFailedDesc": "فشل استقبال الملف",
     "openFolderFailed": "فشل فتح المجلد",
     "openFolderFailedDesc": "فشل فتح مجلد التنزيل"
+  },
+  "workspace": {
+    "title": "مساحة نقل الملفات",
+    "trustNotice": "شارك التذاكر مع أشخاص موثوقين فقط. يمكن لأي شخص لديه تذكرة طلب الملفات.",
+    "emptyActive": "لا توجد عمليات نقل نشطة",
+    "result": "نتيجة النقل",
+    "details": "التفاصيل",
+    "clearHistoryPrompt": "هل تريد مسح سجل النقل المحلي؟ ستبقى ملفاتك محفوظة.",
+    "keepHistory": "الاحتفاظ بالسجل",
+    "installUpdate": "تثبيت التحديث"
   }
 }

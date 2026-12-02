@@ -19,6 +19,7 @@ iroh-blobs = "0.105"
 tokio = { version = "1.54.1", features = ["full"] }
 async-channel = "2.5.0"
 anyhow = "1.0.104"
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10.9"
@@ -36,6 +37,7 @@ serde_json = "1.0.154"
 embed-resource = "3.0.12"
 
 [dev-dependencies]
+nsh-engine = { version = "0.7.2", default-features = false }
 iroh = "1.5.0"
 tempfile = "3.27.0"
 

@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[path = "app_event_order.rs"]
+mod ordering;
+use ordering::{EventProjection, enrich_history_metadata, event_projection};
+
 impl AlterSendmeApp {
     pub(crate) fn event_state(&self, role: Role) -> &EventSessionState {
         match role {
@@ -113,10 +117,27 @@ impl AlterSendmeApp {
     }
 
     pub(crate) fn apply_event(&mut self, event: TransferEvent, cx: &mut Context<Self>) {
-        if !self.accept_event(&event) {
+        if (event.role == Role::Sender && self.send_phase == TransferPhase::Stopping)
+            || (event.role == Role::Receiver && self.receive_phase == TransferPhase::Stopping)
+            || !self.accept_event(&event)
+        {
             return;
         }
         let role = event.role;
+        let nonterminal = !event.event.is_terminal();
+        let projection = event_projection(
+            role,
+            self.receive_task_generation.is_some(),
+            self.send_abort.is_some(),
+            self.send_result.is_some(),
+            &event.event,
+        );
+        if projection == EventProjection::MetadataOnly {
+            self.apply_settled_event_metadata(&event);
+            self.publish_nsh_state();
+            cx.notify();
+            return;
+        }
         let role_name = match role {
             Role::Sender => "sender",
             Role::Receiver => "receiver",
@@ -129,18 +150,27 @@ impl AlterSendmeApp {
             tracing::debug!(role = role_name, "ignoring event outside recovery session");
             return;
         }
-        self.apply_core_phase(role, event.phase);
+        if projection == EventProjection::Full {
+            self.apply_core_phase(role, event.phase);
+        }
         match event.event {
-            TransferEventData::Started => self.apply_started(role, event.session_id.as_str()),
+            TransferEventData::Started => self.apply_started(
+                role,
+                event.session_id.as_str(),
+                projection == EventProjection::ReadyStarted,
+            ),
             TransferEventData::Progress {
                 processed,
                 total,
                 speed_bytes_per_sec,
             } => self.apply_progress(role, processed, total, speed_bytes_per_sec),
             TransferEventData::FileNames { file_names } => self.apply_file_names(role, file_names),
-            TransferEventData::Completed => self.apply_completed(role),
-            TransferEventData::Failed { error } => self.apply_failed(role, error),
-            TransferEventData::Cancelled => self.apply_cancelled(role),
+            TransferEventData::Completed => self.apply_completed(role, cx),
+            TransferEventData::Failed { error } => self.apply_failed(role, error, cx),
+            TransferEventData::Cancelled => self.apply_cancelled(role, cx),
+        }
+        if role == Role::Sender && nonterminal {
+            self.reconcile_sender_control_status(cx);
         }
         if self.recovery.should_persist() {
             match persist_recovery(&self.recovery) {
@@ -152,7 +182,102 @@ impl AlterSendmeApp {
         cx.notify();
     }
 
-    fn apply_started(&mut self, role: Role, session_id: &str) {
+    /// A live handle's current status wins over stale progress queued by an earlier download.
+    fn reconcile_sender_control_status(&mut self, cx: &mut Context<Self>) {
+        let latest = self
+            .send_result
+            .as_ref()
+            .map(|handle| *handle.subscribe_transfer_status().borrow());
+        if let Some(status) = latest {
+            if status == SenderTransferStatus::Completed {
+                self.mark_share_transfer_completed(cx);
+                self.send_phase = TransferPhase::Sharing;
+                self.status = self.text("sender.shareStillActive");
+            } else {
+                self.sender_status = status;
+            }
+        }
+    }
+
+    /// The task result is authoritative. Late queued events may enrich diagnostics only.
+    fn apply_settled_event_metadata(&mut self, event: &TransferEvent) {
+        let phase = if event.role == Role::Sender {
+            self.send_phase
+        } else {
+            self.receive_phase
+        };
+        if !matches!(phase, TransferPhase::Completed | TransferPhase::Failed) {
+            return;
+        }
+        if let TransferEventData::Failed { error } = &event.event
+            && phase == TransferPhase::Failed
+        {
+            let state = self.event_state_mut(event.role);
+            state.error_code = Some(transfer_error_code_name(error.code).to_owned());
+            state.error_phase = Some(transfer_phase_name(error.phase).to_owned());
+            state.retryable = Some(error.retryable);
+            self.error = Some(self.structured_error_message(error));
+        }
+        let state = self.event_state(event.role).clone();
+        if let Some(entry) = self.history.last_mut()
+            && enrich_history_metadata(entry, &state, event)
+        {
+            persist_history(&self.history);
+        }
+        self.update_settled_recovery(event, phase);
+    }
+
+    fn update_settled_recovery(&mut self, event: &TransferEvent, phase: TransferPhase) {
+        match &event.event {
+            TransferEventData::Started => {
+                let (role, manifest) = if event.role == Role::Sender {
+                    ("sender", self.manifest_summary.clone())
+                } else {
+                    ("receiver", None)
+                };
+                self.recovery
+                    .begin(role, event.session_id.as_str().to_owned(), manifest);
+            }
+            TransferEventData::Progress {
+                processed,
+                total,
+                speed_bytes_per_sec,
+            } => {
+                self.recovery
+                    .update_progress(*processed, *total, *speed_bytes_per_sec);
+            }
+            TransferEventData::FileNames { file_names } if event.role == Role::Receiver => {
+                self.recovery.manifest =
+                    Some(ManifestSummary::from_received_file_names(file_names.len()));
+            }
+            _ => {}
+        }
+        match phase {
+            TransferPhase::Completed if self.completed_stopped => self.recovery.cancel(),
+            TransferPhase::Completed => {
+                self.recovery.total_bytes = self.recovery.total_bytes.max(self.completed_size);
+                self.recovery.complete();
+            }
+            TransferPhase::Failed => self.recovery.fail(
+                self.event_state(event.role)
+                    .error_code
+                    .clone()
+                    .unwrap_or_else(|| "transfer_failed".to_owned()),
+            ),
+            _ => return,
+        }
+        if (event.event.is_terminal()
+            || matches!(
+                event.event,
+                TransferEventData::Started | TransferEventData::FileNames { .. }
+            ))
+            && let Err(error) = persist_recovery(&self.recovery)
+        {
+            tracing::warn!(error = %error, "failed to persist settled recovery metadata");
+        }
+    }
+
+    fn apply_started(&mut self, role: Role, session_id: &str, preserve_controls: bool) {
         let manifest = if role == Role::Sender {
             self.manifest_summary.clone()
         } else {
@@ -166,6 +291,9 @@ impl AlterSendmeApp {
             session_id.to_owned(),
             manifest,
         );
+        if preserve_controls {
+            return;
+        }
         self.transfer_started_at = Some(Instant::now());
         self.status = match role {
             Role::Sender => self.status_text("preparing", "Preparing for transport"),
@@ -232,7 +360,7 @@ impl AlterSendmeApp {
         }
     }
 
-    fn apply_completed(&mut self, role: Role) {
+    fn apply_completed(&mut self, role: Role, cx: &mut Context<Self>) {
         self.recovery.complete();
         match role {
             Role::Sender => {
@@ -261,6 +389,9 @@ impl AlterSendmeApp {
                     );
                 }
                 self.ticket = None;
+                if let Some(handle) = self.send_result.take() {
+                    self.release_send_handle(handle, |_, _| {}, cx);
+                }
             }
             Role::Receiver => {
                 self.completed_stopped = false;
@@ -270,7 +401,7 @@ impl AlterSendmeApp {
         }
     }
 
-    fn apply_failed(&mut self, role: Role, error: TransferError) {
+    fn apply_failed(&mut self, role: Role, error: TransferError, cx: &mut Context<Self>) {
         let sender_expired = role == Role::Sender
             && sender_status_for_failure(&error) == SenderTransferStatus::Expired;
         let message = self.structured_error_message(&error);
@@ -286,7 +417,7 @@ impl AlterSendmeApp {
         self.recovery.fail(recovery_error);
 
         match role {
-            Role::Sender => self.apply_sender_failure(error, sender_expired),
+            Role::Sender => self.apply_sender_failure(error, sender_expired, cx),
             Role::Receiver => self.receive_phase = TransferPhase::Failed,
         }
         self.transfer_started_at = None;
@@ -297,7 +428,12 @@ impl AlterSendmeApp {
         };
     }
 
-    fn apply_sender_failure(&mut self, error: TransferError, sender_expired: bool) {
+    fn apply_sender_failure(
+        &mut self,
+        error: TransferError,
+        sender_expired: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.sender_status = sender_status_for_failure(&error);
         self.send_phase = TransferPhase::Failed;
         let path = self.selected_path.clone();
@@ -309,15 +445,11 @@ impl AlterSendmeApp {
         );
         self.ticket = None;
         if let Some(handle) = self.send_result.take() {
-            tokio::spawn(async move {
-                if handle.close().await.is_err() {
-                    tracing::warn!("failed to clean up ended sender session");
-                }
-            });
+            self.release_send_handle(handle, |_, _| {}, cx);
         }
     }
 
-    fn apply_cancelled(&mut self, role: Role) {
+    fn apply_cancelled(&mut self, role: Role, cx: &mut Context<Self>) {
         self.recovery.cancel();
         self.completed_stopped = true;
         self.capture_transfer_duration(role);
@@ -334,6 +466,9 @@ impl AlterSendmeApp {
                     Some(self.send_progress.processed),
                 );
                 self.ticket = None;
+                if let Some(handle) = self.send_result.take() {
+                    self.release_send_handle(handle, |_, _| {}, cx);
+                }
             }
             Role::Receiver => {
                 self.receive_phase = TransferPhase::Completed;

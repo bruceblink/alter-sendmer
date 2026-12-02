@@ -2,272 +2,14 @@
 
 use super::*;
 
+#[path = "app_send_lifecycle.rs"]
+mod sender;
+
 impl AlterSendmeApp {
-    pub(crate) fn start_sharing(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.selected_path.clone() else {
-            self.error = Some(self.text("sender.dropFilesHere"));
-            cx.notify();
-            return;
-        };
-        if self.send_phase != TransferPhase::Idle {
-            return;
-        }
-        self.manifest_summary = Some(ManifestSummary::from_path(
-            &path,
-            self.preferences.manifest_mode,
-        ));
-        self.generation += 1;
-        let generation = self.generation;
-        self.reset_event_state(Role::Sender);
-        self.send_phase = TransferPhase::Preparing;
-        self.transfer_started_at = Some(Instant::now());
-        self.status = self.status_text("preparing", "Preparing encrypted share...");
-        self.error = None;
-        let events = self.event_sender.clone();
-        let relay_mode = if self.preferences.relay == "disabled" {
-            sendmer::RelayModeOption::Disabled
-        } else {
-            sendmer::RelayModeOption::Default
-        };
-        let task = tokio::spawn(transfer::start_send(
-            path,
-            events,
-            generation,
-            transfer::SendTransferOptions {
-                relay_mode,
-                max_upload_rate_mib_per_sec: self.preferences.max_upload_rate_mib_per_sec,
-                max_receivers: self.preferences.max_receivers,
-                session_lifetime_seconds: self.preferences.session_lifetime_seconds,
-                manifest_mode: self.preferences.manifest_mode,
-            },
-        ));
-        self.send_abort = Some(task.abort_handle());
-        let app = cx.entity().downgrade();
-        cx.spawn(move |_, cx: &mut AsyncApp| {
-            let mut cx = cx.clone();
-            async move {
-                let result = match task.await {
-                    Ok(result) => result.map_err(|error| error.to_string()),
-                    Err(error) => Err(error.to_string()),
-                };
-                let _ = app.update(&mut cx, |app, cx| {
-                    if app.generation == generation {
-                        app.apply_send_ready(result, cx);
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub(crate) fn apply_send_ready(
-        &mut self,
-        result: Result<SendHandle, String>,
-        cx: &mut Context<Self>,
-    ) {
-        match result {
-            Ok(result) => {
-                let mut status_rx = result.subscribe_transfer_status();
-                self.send_abort = None;
-                self.sender_status = SenderTransferStatus::Idle;
-                self.ticket = Some(result.ticket().to_string());
-                self.send_result = Some(result);
-                self.send_phase = TransferPhase::Sharing;
-                self.status = self.status_text("listening", "Listening for a receiver");
-
-                // 单次传输完成由状态订阅报告。结构化终态事件表示整个分享会话结束。
-                let generation = self.generation;
-                let app = cx.entity().downgrade();
-                cx.spawn(move |_, cx: &mut AsyncApp| {
-                    let mut cx = cx.clone();
-                    async move {
-                        loop {
-                            let status = *status_rx.borrow_and_update();
-                            let active = app
-                                .update(&mut cx, |app, cx| {
-                                    if app.generation != generation || app.send_result.is_none() {
-                                        return false;
-                                    }
-                                    if status == SenderTransferStatus::Completed {
-                                        app.mark_share_transfer_completed(cx);
-                                    }
-                                    true
-                                })
-                                .unwrap_or(false);
-                            if !active
-                                || status == SenderTransferStatus::Expired
-                                || status_rx.changed().await.is_err()
-                            {
-                                break;
-                            }
-                        }
-                    }
-                })
-                .detach();
-            }
-            Err(error) => {
-                self.send_abort = None;
-                self.sender_status = SenderTransferStatus::Aborted;
-                self.send_phase = TransferPhase::Failed;
-                if self.error.is_none() {
-                    self.error = Some(error);
-                }
-                self.status = self.status_text("transfer_failed", "Sharing failed");
-            }
-        }
-        self.publish_nsh_state();
-        cx.notify();
-    }
-
-    /// 记录首次传输完成，继续持有原票据和发送端。后续请求沿用同一分享会话。
-    pub(crate) fn mark_share_transfer_completed(&mut self, cx: &mut Context<Self>) {
-        if self.sender_status == SenderTransferStatus::Completed {
-            return;
-        }
-        self.sender_status = SenderTransferStatus::Completed;
-        self.send_phase = TransferPhase::Sharing;
-        self.send_progress.completed_files = self.send_progress.total_files;
-        let path = self.selected_path.clone();
-        let size = self
-            .send_result
-            .as_ref()
-            .map_or(self.send_progress.total, SendHandle::size);
-        self.record_history("sender", path.as_ref(), "completed", Some(size));
-        self.transfer_started_at = None;
-        self.status = self.text("sender.shareStillActive");
-        cx.notify();
-    }
-
-    pub(crate) fn stop_sharing(&mut self, cx: &mut Context<Self>) {
-        // Snapshot transfer metadata before shutdown clears the live send result and ticket.
-        let was_transporting = matches!(
-            self.send_phase,
-            TransferPhase::Metadata | TransferPhase::Transporting | TransferPhase::Exporting
-        );
-        let stopped_size = self.send_progress.processed;
-        let stopped_name = self
-            .selected_path
-            .as_ref()
-            .and_then(|path| path.file_name())
-            .map(|name| name.to_string_lossy().to_string());
-        let stopped_path = self.selected_path.clone();
-        let stopped_duration = self.capture_transfer_duration(Role::Sender);
-        self.generation += 1;
-        let generation = self.generation;
-        if let Some(abort) = self.send_abort.take() {
-            abort.abort();
-        }
-        let Some(result) = self.send_result.take() else {
-            if was_transporting {
-                self.sender_status = SenderTransferStatus::Aborted;
-                self.send_phase = TransferPhase::Completed;
-                self.completed_stopped = true;
-                self.completed_name = stopped_name;
-                self.completed_path = stopped_path.clone();
-                self.completed_size = stopped_size;
-                self.completed_duration = stopped_duration;
-                self.record_history(
-                    "sender",
-                    stopped_path.as_ref(),
-                    "stopped",
-                    Some(stopped_size),
-                );
-                self.ticket = None;
-                self.transfer_started_at = None;
-                self.status = self.status_text("stopped", "Transmission stopped");
-                cx.notify();
-                return;
-            }
-            self.sender_status = SenderTransferStatus::Idle;
-            self.send_phase = TransferPhase::Idle;
-            self.transfer_started_at = None;
-            self.status = self.status_text("ready", "Ready");
-            cx.notify();
-            return;
-        };
-        self.send_phase = TransferPhase::Stopping;
-        self.status = self.status_text("stopping", "Stopping share...");
-        let task =
-            tokio::spawn(async move { result.close().await.map_err(|error| error.to_string()) });
-        let app = cx.entity().downgrade();
-        cx.spawn(move |_, cx: &mut AsyncApp| {
-            let mut cx = cx.clone();
-            async move {
-                let outcome = match task.await {
-                    Ok(outcome) => outcome,
-                    Err(error) => Err(error.to_string()),
-                };
-                let _ = app.update(&mut cx, |app, cx| {
-                    if app.generation == generation {
-                        if was_transporting {
-                            app.sender_status = SenderTransferStatus::Aborted;
-                            app.send_phase = TransferPhase::Completed;
-                            app.completed_stopped = true;
-                            app.completed_name = stopped_name;
-                            app.completed_path = stopped_path.clone();
-                            app.completed_size = stopped_size;
-                            app.completed_duration = stopped_duration;
-                            app.record_history(
-                                "sender",
-                                stopped_path.as_ref(),
-                                "stopped",
-                                Some(stopped_size),
-                            );
-                            app.ticket = None;
-                            app.transfer_started_at = None;
-                            app.status = app.status_text("stopped", "Transmission stopped");
-                        } else {
-                            app.sender_status = SenderTransferStatus::Idle;
-                            app.send_phase = TransferPhase::Idle;
-                            app.ticket = None;
-                            app.transfer_started_at = None;
-                            app.status = app.status_text("ready", "Ready");
-                        }
-                        if let Err(error) = outcome {
-                            app.error = Some(error);
-                        }
-                        cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub(crate) fn copy_ticket(&mut self, cx: &mut Context<Self>) {
-        if let Some(ticket) = self.ticket.clone() {
-            cx.write_to_clipboard(ticket.into());
-            self.status = self.status_text("ticket_copied", "Ticket copied to clipboard");
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn retry_send(&mut self, cx: &mut Context<Self>) {
-        // Failed sends retain their result until retry; release that router before starting a
-        // fresh generation so a retry never leaves two share sessions alive at once.
-        if let Some(abort) = self.send_abort.take() {
-            abort.abort();
-        }
-        if let Some(result) = self.send_result.take() {
-            tokio::spawn(async move {
-                let _ = result.close().await;
-            });
-        }
-        self.send_phase = TransferPhase::Idle;
-        self.sender_status = SenderTransferStatus::Idle;
-        self.completed_stopped = false;
-        self.error = None;
-        self.ticket = None;
-        self.send_progress = Progress::default();
-        // 发送重试创建新的会话，不继承上一会话的恢复计数。
-        self.recovery = RecoverySnapshot::default();
-        if let Err(error) = clear_recovery() {
-            tracing::warn!(error = %error, "failed to clear recovery snapshot before send retry");
-        }
-        self.start_sharing(cx);
-    }
-
     pub(crate) fn retry_receive(&mut self, cx: &mut Context<Self>) {
+        if self.is_transfer_busy() || self.update_installing || !self.receive_can_retry() {
+            return;
+        }
         self.recovery.mark_retry();
         if let Err(error) = persist_recovery(&self.recovery) {
             tracing::warn!(error = %error, "failed to persist receive retry state");
@@ -275,7 +17,7 @@ impl AlterSendmeApp {
             self.recovery.mark_persisted();
         }
         self.receive_phase = TransferPhase::Idle;
-        self.completed_stopped = false;
+        self.clear_completion();
         self.error = None;
         self.receive_progress = Progress::default();
         self.start_receiving(cx);
@@ -284,19 +26,13 @@ impl AlterSendmeApp {
     /// Replaces the receive ticket from the clipboard, keeping the current value when the
     /// trimmed clipboard content exceeds the byte limit so an invalid ticket is never staged.
     pub(crate) fn paste_ticket(&mut self, cx: &mut Context<Self>) {
+        if self.is_transfer_busy() || self.update_installing {
+            return;
+        }
         if let Some(item) = cx.read_from_clipboard()
             && let Some(text) = item.text()
         {
-            let ticket = text.trim();
-            if !ticket_replacement_fits_limit(0, 0, ticket.len()) {
-                self.error = Some(self.ticket_length_error());
-                cx.notify();
-                return;
-            }
-            self.ticket_input = ticket.to_owned();
-            self.ticket_selection = self.ticket_input.len()..self.ticket_input.len();
-            self.error = None;
-            cx.notify();
+            self.set_nsh_ticket(text.trim().to_owned(), cx);
         }
     }
 
@@ -315,9 +51,20 @@ impl AlterSendmeApp {
     }
 
     pub(crate) fn start_receiving(&mut self, cx: &mut Context<Self>) {
+        if self.is_transfer_busy()
+            || self.update_installing
+            || self.receive_phase != TransferPhase::Idle
+        {
+            return;
+        }
         let ticket = self.ticket_input.trim().to_owned();
         if ticket.is_empty() {
             self.error = Some(self.text("receiver.ticketPlaceholder"));
+            cx.notify();
+            return;
+        }
+        if !ticket_replacement_fits_limit(0, 0, ticket.len()) {
+            self.error = Some(self.ticket_length_error());
             cx.notify();
             return;
         }
@@ -343,6 +90,10 @@ impl AlterSendmeApp {
                 return;
             }
         };
+        self.clear_completion();
+        self.receive_files.clear();
+        self.send_phase = TransferPhase::Idle;
+        self.send_progress = Progress::default();
         self.generation += 1;
         let generation = self.generation;
         self.reset_event_state(Role::Receiver);
@@ -351,10 +102,7 @@ impl AlterSendmeApp {
         self.transfer_started_at = Some(Instant::now());
         self.status = self.status_text("connecting", "Connecting to sender...");
         self.error = None;
-        let (cancel_sender, cancel_receiver) = tokio::sync::watch::channel(false);
-        let (done_sender, done_receiver) = tokio::sync::oneshot::channel();
         let output_dir = self.save_path.clone();
-        let events = self.event_sender.clone();
         let relay_mode = if self.preferences.relay == "disabled" {
             sendmer::RelayModeOption::Disabled
         } else {
@@ -373,6 +121,21 @@ impl AlterSendmeApp {
         options.retry_policy.size_fetch_retry_limit = self.preferences.retry_limit;
         options.retry_policy.size_fetch_chunk_size =
             self.preferences.download_limit_mb as u64 * 1024 * 1024;
+        self.launch_receive_task(ticket, options, generation, cx);
+        self.publish_nsh_state();
+        cx.notify();
+    }
+
+    fn launch_receive_task(
+        &mut self,
+        ticket: String,
+        options: sendmer::ReceiveOptions,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let (cancel_sender, cancel_receiver) = tokio::sync::watch::channel(false);
+        let (done_sender, done_receiver) = tokio::sync::oneshot::channel();
+        let events = self.event_sender.clone();
         let task = tokio::spawn(async move {
             let result =
                 transfer::start_receive(ticket, events, generation, options, cancel_receiver).await;
@@ -402,9 +165,12 @@ impl AlterSendmeApp {
                     if current_generation {
                         app.apply_receive_finished(result, cx);
                     } else if owns_task && app.receive_phase == TransferPhase::Stopping {
-                        app.receive_phase = TransferPhase::Idle;
-                        app.status = app.status_text("ready", "Ready");
-                        cx.notify();
+                        if result.is_ok() {
+                            // A successful atomic export wins a late cancellation request.
+                            app.apply_receive_finished(result, cx);
+                        } else {
+                            app.finish_cancelled_receive(cx);
+                        }
                     }
                 });
             }
@@ -414,7 +180,7 @@ impl AlterSendmeApp {
 
     /// Starts a new receive attempt, resetting a failed attempt while preserving edited inputs.
     pub(crate) fn begin_or_retry_receiving(&mut self, cx: &mut Context<Self>) {
-        if self.receive_phase == TransferPhase::Failed {
+        if self.receive_can_retry() {
             self.retry_receive(cx);
         } else {
             self.start_receiving(cx);
@@ -426,6 +192,15 @@ impl AlterSendmeApp {
         result: Result<sendmer::ReceiveResult, String>,
         cx: &mut Context<Self>,
     ) {
+        if result.is_err()
+            && self.completed_stopped
+            && self.receive_phase == TransferPhase::Completed
+        {
+            // A terminal cancellation event already recorded this outcome.
+            self.publish_nsh_state();
+            cx.notify();
+            return;
+        }
         let completed_duration = self.capture_transfer_duration(Role::Receiver);
         match result {
             Ok(result) => {
@@ -438,6 +213,8 @@ impl AlterSendmeApp {
                 self.completed_path = Some(result.file_path.clone());
                 self.completed_size = path_size(&result.file_path);
                 self.completed_duration = completed_duration;
+                self.recovery.total_bytes = self.recovery.total_bytes.max(self.completed_size);
+                self.recovery.complete();
                 let path = Some(result.file_path.clone());
                 self.record_history(
                     "receiver",
@@ -450,10 +227,13 @@ impl AlterSendmeApp {
             }
             Err(error) => {
                 self.receive_phase = TransferPhase::Failed;
-                let path = self
-                    .completed_path
-                    .clone()
-                    .or_else(|| Some(self.save_path.clone()));
+                self.recovery.fail(
+                    self.receiver_event_state
+                        .error_code
+                        .clone()
+                        .unwrap_or_else(|| "receive_failed".to_owned()),
+                );
+                let path = self.receive_files.first().map(PathBuf::from);
                 self.record_history(
                     "receiver",
                     path.as_ref(),
@@ -467,23 +247,59 @@ impl AlterSendmeApp {
                 self.status = self.status_text("receive_failed", "Receive failed");
             }
         }
+        if let Err(error) = persist_recovery(&self.recovery) {
+            tracing::warn!(error = %error, "failed to persist receive result summary");
+        }
         self.publish_nsh_state();
         cx.notify();
     }
 
     pub(crate) fn stop_receiving(&mut self, cx: &mut Context<Self>) {
-        self.capture_transfer_duration(Role::Receiver);
+        if !self.receive_phase.is_active()
+            || self.receive_phase == TransferPhase::Stopping
+            || self.receive_done.is_none()
+        {
+            return;
+        }
+        self.completed_duration = self.capture_transfer_duration(Role::Receiver);
+        self.completed_name = Some(
+            self.receive_files
+                .first()
+                .cloned()
+                .unwrap_or_else(|| self.text("receiver.title")),
+        );
+        self.completed_path = None;
+        self.completed_size = self.receive_progress.processed;
+        self.completed_stopped = true;
+        self.transfer_started_at = None;
         self.generation += 1;
         if let Some(cancel) = self.receive_cancel.take() {
             let _ = cancel.send(true);
         }
         self.receive_phase = TransferPhase::Stopping;
-        self.ticket_input.clear();
-        self.ticket_selection = 0..0;
-        self.receive_progress = Progress::default();
-        self.receive_files.clear();
+        self.status = self.text("state.stopping");
+        self.publish_nsh_state();
+        cx.notify();
+    }
+
+    /// Cancellation completes only after the receive task has released its resources.
+    fn finish_cancelled_receive(&mut self, cx: &mut Context<Self>) {
+        self.receive_phase = TransferPhase::Completed;
+        self.completed_stopped = true;
+        self.recovery.cancel();
+        let path = self.receive_files.first().map(PathBuf::from);
+        self.record_history(
+            "receiver",
+            path.as_ref(),
+            "cancelled",
+            Some(self.completed_size),
+        );
         self.transfer_started_at = None;
-        self.status = self.status_text("ready", "Ready");
+        self.status = self.text("transfer.stopped");
+        if let Err(error) = persist_recovery(&self.recovery) {
+            tracing::warn!(error = %error, "failed to persist cancelled recovery summary");
+        }
+        self.publish_nsh_state();
         cx.notify();
     }
 
@@ -496,6 +312,7 @@ impl AlterSendmeApp {
     ) -> (
         Option<SendHandle>,
         Option<tokio::sync::oneshot::Receiver<()>>,
+        Option<tokio::sync::oneshot::Receiver<()>>,
     ) {
         if let Some(abort) = self.send_abort.take() {
             abort.abort();
@@ -503,42 +320,26 @@ impl AlterSendmeApp {
         if let Some(cancel) = self.receive_cancel.take() {
             let _ = cancel.send(true);
         }
-        (self.send_result.take(), self.receive_done.take())
+        (
+            self.send_result.take(),
+            self.receive_done.take(),
+            self.send_cleanup_done.take(),
+        )
     }
 
     pub(crate) fn new_transfer(&mut self, cx: &mut Context<Self>) {
-        let active = matches!(
-            self.send_phase,
-            TransferPhase::Preparing
-                | TransferPhase::Sharing
-                | TransferPhase::Metadata
-                | TransferPhase::Transporting
-                | TransferPhase::Exporting
-                | TransferPhase::Finalizing
-                | TransferPhase::Stopping
-        ) || matches!(
-            self.receive_phase,
-            TransferPhase::Preparing
-                | TransferPhase::Connecting
-                | TransferPhase::Metadata
-                | TransferPhase::Transporting
-                | TransferPhase::Exporting
-                | TransferPhase::Finalizing
-                | TransferPhase::Stopping
-        );
-        if active {
-            self.error = Some(self.text("transfer.wasStopped"));
-            cx.notify();
+        if self.is_transfer_busy() || self.update_installing {
             return;
         }
-        if let Some(abort) = self.send_abort.take() {
-            abort.abort();
+        if let Some(handle) = self.send_result.take() {
+            self.send_phase = TransferPhase::Stopping;
+            self.release_send_handle(handle, |app, cx| app.reset_transfer_state(cx), cx);
+        } else {
+            self.reset_transfer_state(cx);
         }
-        if let Some(result) = self.send_result.take() {
-            tokio::spawn(async move {
-                let _ = result.close().await;
-            });
-        }
+    }
+
+    fn reset_transfer_state(&mut self, cx: &mut Context<Self>) {
         self.send_abort = None;
         self.generation += 1;
         self.send_phase = TransferPhase::Idle;
@@ -551,7 +352,7 @@ impl AlterSendmeApp {
         self.selected_path = None;
         self.ticket = None;
         self.ticket_input.clear();
-        self.receive_files.clear();
+        self.ticket_selection = 0..0;
         self.completed_name = None;
         self.completed_path = None;
         self.completed_size = 0;
@@ -583,6 +384,9 @@ impl AlterSendmeApp {
     }
 
     pub(crate) fn on_drop(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        if self.is_transfer_busy() || self.update_installing {
+            return;
+        }
         if let Some(path) = paths.paths().first() {
             self.select_path(path.clone(), cx);
         }

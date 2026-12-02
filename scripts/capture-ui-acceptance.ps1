@@ -1,11 +1,13 @@
 param(
     [int]$ProcessId = 0,
-    [string]$OutputDirectory = ''
+    [string]$OutputDirectory = '',
+    [string]$LocaleCode = 'en',
+    [switch]$ExerciseInput
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$output = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $root 'artifacts' }
+$output = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $root 'artifacts/nsh-ui-acceptance' }
 
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
@@ -59,6 +61,11 @@ public static class AlterSendmeUiCaptureNative {
     [DllImport("user32.dll")]
     public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
 
+    public static void ScrollWindow(IntPtr window, int x, int y, int delta) {
+        var packed = (x & 0xffff) | ((y & 0xffff) << 16);
+        SendMessage(window, 0x020A, (IntPtr)(delta << 16), (IntPtr)packed);
+    }
+
     public static void ClickWindow(IntPtr window, int screenX, int screenY) {
         var point = new Point { X = screenX, Y = screenY };
         ScreenToClient(window, ref point);
@@ -83,6 +90,8 @@ if ($window -eq [IntPtr]::Zero) {
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $originalCursor = New-Object AlterSendmeUiCaptureNative+Point
 [AlterSendmeUiCaptureNative]::GetCursorPos([ref]$originalCursor) | Out-Null
+$originalRect = New-Object AlterSendmeUiCaptureNative+Rect
+[AlterSendmeUiCaptureNative]::GetWindowRect($window, [ref]$originalRect) | Out-Null
 $originalClipboard = $null
 try {
     # Preserve all clipboard formats so the acceptance run does not overwrite user data.
@@ -102,130 +111,87 @@ function Get-WindowRoot {
     return [System.Windows.Automation.AutomationElement]::FromHandle($window)
 }
 
-function Find-Control($Type, [int]$Index = 0) {
-    $condition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        $Type
-    )
-    $matches = (Get-WindowRoot).FindAll(
-        [System.Windows.Automation.TreeScope]::Descendants,
-        $condition
-    )
-    if ($matches.Count -le $Index) {
-        throw "Expected control $Type at index $Index, found $($matches.Count)."
+# This script targets the NSH workspace, not the retired GPUI tab layout.
+# Use a clean test instance for -ExerciseInput. No valid ticket is sent or received.
+$catalog = Get-Content (Join-Path $root "locales/$LocaleCode/common.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+$fallbackCatalog = Get-Content (Join-Path $root 'locales/en/common.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$observations = [System.Collections.Generic.List[string]]::new()
+
+function Localized([string]$Key) {
+    foreach ($source in @($catalog, $fallbackCatalog)) {
+        $value = $source
+        foreach ($part in $Key.Split('.')) {
+            if ($null -eq $value) { break }
+            $value = $value.$part
+        }
+        if ($value -is [string] -and $value.Length -gt 0) { return $value }
     }
-    return $matches.Item($Index)
+    throw "Missing UI label: $Key"
 }
 
-function Find-FooterButton {
-    # The footer order is stable across locales; choose the leftmost footer command instead of
-    # depending on translated labels or page-specific button indexes.
-    $rootElement = Get-WindowRoot
-    $condition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Button
-    )
-    $footerTop = $rootElement.Current.BoundingRectangle.Bottom - 60
-    $footerButtons = @($rootElement.FindAll(
-        [System.Windows.Automation.TreeScope]::Descendants,
-        $condition
-    ) | Where-Object {
-        $_.Current.BoundingRectangle.Top -ge $footerTop
-    } | Sort-Object { $_.Current.BoundingRectangle.Left })
-    if ($footerButtons.Count -eq 0) {
-        throw 'Expected at least one footer command.'
+function Find-NamedControl([string]$Key, [string]$Id = '') {
+    $tree = Get-WindowRoot
+    if ($Id) {
+        $byId = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+        $control = $tree.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $byId)
+        if ($null -ne $control) { return $control }
     }
-    return $footerButtons[0]
+    $name = Localized $Key
+    $byName = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+    $matches = $tree.FindAll([System.Windows.Automation.TreeScope]::Descendants, $byName)
+    foreach ($control in $matches) {
+        if ($control.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text) {
+            return $control
+        }
+    }
+    throw "No semantic control named '$name'. Check -LocaleCode and the NSH build."
 }
 
-function Assert-SelectedTab([int]$Index, [bool]$Expected) {
-    # Verify the tab's AccessKit selection state through Windows UI Automation.
-    $tab = Find-Control ([System.Windows.Automation.ControlType]::TabItem) $Index
+function Bring-IntoView($Control) {
     $pattern = $null
-    if (-not $tab.TryGetCurrentPattern(
-        [System.Windows.Automation.SelectionItemPattern]::Pattern,
-        [ref]$pattern
-    )) {
-        throw "Tab at index $Index does not expose a selection pattern."
+    if ($Control.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$pattern)) {
+        $pattern.ScrollIntoView()
+        Start-Sleep -Milliseconds 200
     }
-    if ($pattern.Current.IsSelected -ne $Expected) {
-        throw "Tab at index $Index selection state was $($pattern.Current.IsSelected), expected $Expected."
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        $rootBounds = (Get-WindowRoot).Current.BoundingRectangle
+        $bounds = $Control.Current.BoundingRectangle
+        if ($bounds.Width -gt 0 -and $bounds.Height -gt 0 -and
+            $bounds.Top -ge ($rootBounds.Top + 40) -and $bounds.Bottom -le ($rootBounds.Bottom - 15)) {
+            return
+        }
+        $delta = if ($bounds.Top -lt ($rootBounds.Top + 40)) { 360 } else { -360 }
+        [AlterSendmeUiCaptureNative]::ScrollWindow($window,
+            [int]($rootBounds.Left + $rootBounds.Width * 0.75),
+            [int]($rootBounds.Top + $rootBounds.Height * 0.5), $delta)
+        Start-Sleep -Milliseconds 150
     }
+    throw "Control could not be brought into the viewport: $($Control.Current.Name)"
 }
 
-function Get-LanguageOptionCount {
-    $condition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::ListItem
-    )
-    return (Get-WindowRoot).FindAll(
-        [System.Windows.Automation.TreeScope]::Descendants,
-        $condition
-    ).Count
-}
-
-function Click-Control($Control) {
-    # Click the accessibility bounds instead of hard-coded screen coordinates so resized captures stay valid.
-    $name = $Control.Current.Name
-    $type = $Control.Current.ControlType
-    [AlterSendmeUiCaptureNative]::ShowWindow($window, 9) | Out-Null
-    [AlterSendmeUiCaptureNative]::SetForegroundWindow($window) | Out-Null
-    Start-Sleep -Milliseconds 150
-    $conditions = New-Object System.Windows.Automation.AndCondition(
-        (New-Object System.Windows.Automation.PropertyCondition(
-            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-            $type
-        )),
-        (New-Object System.Windows.Automation.PropertyCondition(
-            [System.Windows.Automation.AutomationElement]::NameProperty,
-            $name
-        ))
-    )
-    $Control = (Get-WindowRoot).FindFirst(
-        [System.Windows.Automation.TreeScope]::Descendants,
-        $conditions
-    )
-    if ($null -eq $Control) {
-        throw "Control disappeared before click: $name"
+function Click-Named([string]$Key, [string]$Id = '') {
+    $control = Find-NamedControl $Key $Id
+    Bring-IntoView $control
+    if (-not $control.Current.IsEnabled) { throw "Control is disabled: $Key" }
+    $invoke = $null
+    if ($control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+        $invoke.Invoke()
+    } else {
+        $bounds = $control.Current.BoundingRectangle
+        [AlterSendmeUiCaptureNative]::ClickWindow($window,
+            [int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))
     }
-    $bounds = $Control.Current.BoundingRectangle
-    $x = [int]($bounds.Left + ($bounds.Width / 2))
-    $y = [int]($bounds.Top + ($bounds.Height / 2))
-    [AlterSendmeUiCaptureNative]::SetForegroundWindow($window) | Out-Null
-    [AlterSendmeUiCaptureNative]::ClickWindow($window, $x, $y)
     Start-Sleep -Milliseconds 350
 }
 
-function Invoke-Control($Control) {
-    # Invoke a semantic button action when an overlay may intercept synthetic mouse messages.
-    $name = $Control.Current.Name
-    $type = $Control.Current.ControlType
-    $conditions = New-Object System.Windows.Automation.AndCondition(
-        (New-Object System.Windows.Automation.PropertyCondition(
-            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-            $type
-        )),
-        (New-Object System.Windows.Automation.PropertyCondition(
-            [System.Windows.Automation.AutomationElement]::NameProperty,
-            $name
-        ))
-    )
-    $Control = (Get-WindowRoot).FindFirst(
-        [System.Windows.Automation.TreeScope]::Descendants,
-        $conditions
-    )
-    if ($null -eq $Control) {
-        throw "Control disappeared before invoke: $name"
+function Input-Value($Control) {
+    $value = $null
+    if (-not $Control.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$value)) {
+        throw 'NSH ticket input does not expose a readable ValuePattern.'
     }
-    $pattern = $null
-    if (-not $Control.TryGetCurrentPattern(
-        [System.Windows.Automation.InvokePattern]::Pattern,
-        [ref]$pattern
-    )) {
-        throw "Control does not support semantic invoke: $name"
-    }
-    $pattern.Invoke()
-    Start-Sleep -Milliseconds 350
+    return $value.Current.Value
 }
 
 function Resize-Client([int]$Width, [int]$Height) {
@@ -247,6 +213,10 @@ function Resize-Client([int]$Width, [int]$Height) {
         0x0016
     ) | Out-Null
     Start-Sleep -Milliseconds 450
+    [AlterSendmeUiCaptureNative]::GetClientRect($window, [ref]$client) | Out-Null
+    if (($client.Right - $client.Left) -ne $Width -or ($client.Bottom - $client.Top) -ne $Height) {
+        throw "Client resize did not reach ${Width}x${Height}. Check display scaling."
+    }
 }
 
 function Save-WindowScreenshot([string]$Name) {
@@ -287,90 +257,85 @@ function Save-WindowScreenshot([string]$Name) {
 }
 
 try {
-    Resize-Client 1024 720
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::TabItem) 0)
-    Assert-SelectedTab 0 $true
-    Assert-SelectedTab 1 $false
-    Invoke-Control (Find-FooterButton)
-
-    $language = Find-Control ([System.Windows.Automation.ControlType]::ComboBox)
-    if ((Get-LanguageOptionCount) -gt 0) {
-        Click-Control (Find-Control ([System.Windows.Automation.ControlType]::ListItem))
-    }
-
-    Save-WindowScreenshot 'acceptance-send-1024x720-current.png'
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::ComboBox))
-    if ((Get-LanguageOptionCount) -ne 21) {
-        throw "Language dropdown did not expose all 21 options."
-    }
-    Save-WindowScreenshot 'acceptance-language-dropdown-current.png'
-
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::ListItem))
-    if ((Get-LanguageOptionCount) -ne 0) {
-        throw 'Language dropdown did not close after reselecting the active language.'
-    }
-
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::Button) 2)
-    Save-WindowScreenshot 'acceptance-settings-1024x720-current.png'
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::Button) 2)
-
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::TabItem) 1)
-    Assert-SelectedTab 0 $false
-    Assert-SelectedTab 1 $true
-    Save-WindowScreenshot 'acceptance-receive-1024x720-current.png'
-
-    $ticketInput = Find-Control ([System.Windows.Automation.ControlType]::Edit)
     [AlterSendmeUiCaptureNative]::SetForegroundWindow($window) | Out-Null
-    $ticketInput.SetFocus()
+    foreach ($dimensions in @(@(1024, 720), @(760, 560))) {
+        $width = $dimensions[0]; $height = $dimensions[1]
+        Resize-Client $width $height
+        Click-Named 'workspace.title' 'nav-workspace'
+        Save-WindowScreenshot "nsh-workspace-${width}x${height}.png"
+        $ticket = Find-NamedControl 'receiver.ticketLabel'
+        Bring-IntoView $ticket
+        $ticket.SetFocus()
+        Start-Sleep -Milliseconds 200
+        if (-not (Find-NamedControl 'receiver.ticketLabel').Current.HasKeyboardFocus) {
+            throw 'The ticket input did not accept keyboard focus.'
+        }
+        Save-WindowScreenshot "nsh-receive-${width}x${height}.png"
+        Click-Named 'history.title' 'nav-history'
+        Save-WindowScreenshot "nsh-history-${width}x${height}.png"
+        Click-Named 'preferences.title' 'nav-settings'
+        Save-WindowScreenshot "nsh-settings-${width}x${height}.png"
+        $observations.Add("workspace, receive input, history and settings captured at ${width}x${height}")
+    }
+    Resize-Client 1024 720
+    Click-Named 'preferences.title' 'nav-settings'
+    Click-Named 'language.select'
+    Save-WindowScreenshot 'nsh-language-options.png'
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
     Start-Sleep -Milliseconds 200
-    if (-not (Find-Control ([System.Windows.Automation.ControlType]::Edit)).Current.HasKeyboardFocus) {
-        throw 'Receive ticket input did not accept keyboard focus.'
+
+    if ($ExerciseInput) {
+        Click-Named 'workspace.title' 'nav-workspace'
+        $ticket = Find-NamedControl 'receiver.ticketLabel'
+        Bring-IntoView $ticket
+        if (-not [string]::IsNullOrEmpty((Input-Value $ticket))) {
+            throw '-ExerciseInput requires an empty ticket field in a clean test instance.'
+        }
+        $ticket.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
+        Start-Sleep -Milliseconds 200
+        if ((Find-NamedControl 'receiver.ticketLabel').Current.HasKeyboardFocus) {
+            throw 'Tab did not move focus away from the ticket input.'
+        }
+        [System.Windows.Forms.SendKeys]::SendWait('+{TAB}')
+        Start-Sleep -Milliseconds 200
+        if (-not (Find-NamedControl 'receiver.ticketLabel').Current.HasKeyboardFocus) {
+            throw 'Shift+Tab did not return focus to the ticket input.'
+        }
+        Set-TestClipboardText 'not-a-ticket'
+        Click-Named 'receiver.pasteFromClipboard' 'paste_ticket'
+        if ((Input-Value (Find-NamedControl 'receiver.ticketLabel')) -ne 'not-a-ticket') {
+            throw 'Pasted ticket did not synchronize to the native input.'
+        }
+        Set-TestClipboardText ('x' * 16385)
+        Click-Named 'receiver.pasteFromClipboard' 'paste_ticket'
+        if ((Input-Value (Find-NamedControl 'receiver.ticketLabel')) -ne 'not-a-ticket') {
+            throw 'Oversized paste changed the previously accepted input.'
+        }
+        Save-WindowScreenshot 'nsh-ticket-limit.png'
+        $ticket = Find-NamedControl 'receiver.ticketLabel'
+        $ticket.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('^a{BACKSPACE}')
+        $observations.Add('Ticket keyboard navigation, clipboard synchronization and 16384-byte limit verified')
     }
-
-    $receivePasteButton = Find-Control ([System.Windows.Automation.ControlType]::Button) 4
-    $receiveStartButton = Find-Control ([System.Windows.Automation.ControlType]::Button) 6
-    $receiveStartLabel = $receiveStartButton.Current.Name
-    Set-TestClipboardText 'not-a-ticket'
-    Click-Control $receivePasteButton
-    Click-Control $receiveStartButton
-    $retryButton = Find-Control ([System.Windows.Automation.ControlType]::Button) 6
-    if ([string]::IsNullOrWhiteSpace($retryButton.Current.Name) -or $retryButton.Current.Name -eq $receiveStartLabel) {
-        throw 'Invalid ticket did not transition the receive action to retry.'
-    }
-    Save-WindowScreenshot 'acceptance-receive-invalid-ticket-current.png'
-
-    Click-Control $retryButton
-    $retryAfterClick = Find-Control ([System.Windows.Automation.ControlType]::Button) 6
-    if ($retryAfterClick.Current.Name -ne $retryButton.Current.Name) {
-        throw 'Retry action did not remain available after a deterministic failure.'
-    }
-    Save-WindowScreenshot 'acceptance-receive-retry-current.png'
-
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::Button) 7)
-    Save-WindowScreenshot 'acceptance-receive-help-current.png'
-
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::Button) 7)
-    Set-TestClipboardText ('x' * 16385)
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::Button) 4)
-    Save-WindowScreenshot 'acceptance-receive-ticket-too-long-current.png'
-
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::TabItem) 0)
-    Resize-Client 760 560
-    Save-WindowScreenshot 'acceptance-min-760x560-current.png'
-
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::TabItem) 1)
-    Save-WindowScreenshot 'acceptance-receive-min-760x560-current.png'
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::TabItem) 0)
-
-    Click-Control (Find-Control ([System.Windows.Automation.ControlType]::Button) 2)
-    Save-WindowScreenshot 'acceptance-settings-min-760x560-current.png'
+    $revision = (& git -C $root rev-parse HEAD).Trim()
+    $dirty = -not [string]::IsNullOrWhiteSpace((& git -C $root status --porcelain | Out-String))
+    [ordered]@{
+        captured_at_utc = [DateTime]::UtcNow.ToString('o')
+        source_revision = $revision
+        source_dirty = $dirty
+        platform = [Environment]::OSVersion.VersionString
+        locale = $LocaleCode
+        observations = @($observations)
+        exclusions = @('Real transfer and cancellation', 'Other operating systems', 'High DPI', 'Installer and updater')
+    } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $output 'capture-report.json') -Encoding UTF8
 } finally {
+    [AlterSendmeUiCaptureNative]::SetWindowPos($window, [IntPtr]::Zero,
+        $originalRect.Left, $originalRect.Top,
+        $originalRect.Right - $originalRect.Left, $originalRect.Bottom - $originalRect.Top, 0x0014) | Out-Null
     [AlterSendmeUiCaptureNative]::SetCursorPos($originalCursor.X, $originalCursor.Y) | Out-Null
     if ($null -ne $originalClipboard) {
-        try {
-            [System.Windows.Forms.Clipboard]::SetDataObject($originalClipboard)
-        } catch {
-            Write-Warning "Could not restore the clipboard: $($_.Exception.Message)"
-        }
+        try { [System.Windows.Forms.Clipboard]::SetDataObject($originalClipboard) }
+        catch { Write-Warning "Could not restore the clipboard: $($_.Exception.Message)" }
     }
 }

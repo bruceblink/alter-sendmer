@@ -254,7 +254,9 @@ impl AlterSendmeApp {
         self.locale = locale;
         self.locale_menu_open = false;
         persist_locale(self.locale);
-        self.status = self.text("ready");
+        if !self.is_transfer_busy() {
+            self.status = self.text("ready");
+        }
         cx.notify();
     }
 

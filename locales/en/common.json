@@ -191,5 +191,15 @@
     "retryable": "you can retry",
     "openFolderFailed": "Open Folder Failed",
     "openFolderFailedDesc": "Failed to open download folder"
+  },
+  "workspace": {
+    "title": "Transfer workspace",
+    "trustNotice": "Share tickets only with trusted people. Anyone with a ticket can request the files.",
+    "emptyActive": "No active transfers",
+    "result": "Transfer result",
+    "details": "Details",
+    "clearHistoryPrompt": "Remove local transfer history? Your files will remain.",
+    "keepHistory": "Keep history",
+    "installUpdate": "Install update"
   }
 }

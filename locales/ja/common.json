@@ -100,5 +100,15 @@
     "receiveFailedDesc": "ファイルを受信できませんでした",
     "openFolderFailed": "フォルダを開くのに失敗しました",
     "openFolderFailedDesc": "ダウンロードフォルダを開けませんでした"
+  },
+  "workspace": {
+    "title": "転送ワークスペース",
+    "trustNotice": "チケットは信頼できる相手だけに共有してください。チケットを持つ人はファイルを要求できます。",
+    "emptyActive": "実行中の転送はありません",
+    "result": "転送結果",
+    "details": "詳細",
+    "clearHistoryPrompt": "この端末の転送履歴を消去しますか？ファイルは削除されません。",
+    "keepHistory": "履歴を残す",
+    "installUpdate": "更新をインストール"
   }
 }

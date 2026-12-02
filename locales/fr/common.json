@@ -100,5 +100,15 @@
     "receiveFailedDesc": "Échec de la réception du fichier",
     "openFolderFailed": "Échec de l'ouverture du dossier",
     "openFolderFailedDesc": "Échec de l'ouverture du dossier de téléchargement"
+  },
+  "workspace": {
+    "title": "Espace de transfert",
+    "trustNotice": "Partagez les tickets uniquement avec des personnes de confiance. Toute personne ayant un ticket peut demander les fichiers.",
+    "emptyActive": "Aucun transfert en cours",
+    "result": "Résultat du transfert",
+    "details": "Détails",
+    "clearHistoryPrompt": "Effacer l’historique local des transferts ? Vos fichiers seront conservés.",
+    "keepHistory": "Conserver l’historique",
+    "installUpdate": "Installer la mise à jour"
   }
 }

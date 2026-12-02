@@ -4,7 +4,7 @@
 
 # AlterSendmer
 
-Native peer-to-peer file transfer built with Rust, GPUI, and sendmer.
+Native peer-to-peer file transfer built with Rust, NSH, GPUI, and sendmer.
 
 [![CI](https://github.com/bruceblink/alter-sendmer/actions/workflows/ci.yml/badge.svg)](https://github.com/bruceblink/alter-sendmer/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/bruceblink/alter-sendmer)](https://github.com/bruceblink/alter-sendmer/releases/latest)
@@ -16,7 +16,9 @@ AlterSendmer transfers files and folders directly between peers without uploadin
 cloud storage. The GPUI application replaces the retired Tauri/WebView client previously maintained
 at [`bruceblink/alter-sendme`](https://github.com/bruceblink/alter-sendme).
 
-![AlterSendmer GPUI workspace](artifacts/acceptance-send-1024x720-current.png)
+The current NSH workspace brings sending, receiving, live tasks, history, and preferences into one
+native window. Historical `artifacts/acceptance-*-current.png` files show the earlier GPUI interface;
+they are not evidence of the current NSH layout.
 
 ## Features
 
@@ -105,9 +107,20 @@ GitHub Actions secrets.
 - [Mainline Design and Development Plan](docs/MAINLINE.md)
 - [Migration from the Tauri client](docs/MIGRATION.md)
 
-The repeatable Windows visual check is `scripts/capture-ui-acceptance.ps1`. It captures the sender,
-receiver, and transfer settings at both default and minimum window sizes, plus the complete language
-dropdown.
+The repeatable Windows visual check is `scripts/capture-ui-acceptance.ps1`. It finds NSH controls by
+semantic names, captures the workspace, receive input, history and settings at 1024x720 and 760x560,
+and captures the language menu. Run it against a test instance with the matching UI locale:
+
+```powershell
+.\scripts\capture-ui-acceptance.ps1 -ProcessId <process-id> -LocaleCode en
+# Optional clipboard, keyboard focus and oversized-ticket checks; use an empty test instance:
+.\scripts\capture-ui-acceptance.ps1 -ProcessId <process-id> -LocaleCode en -ExerciseInput
+```
+
+Workspace tests also mount the real NSH Rust component tree and dispatch host/input events. These
+component tests cover UI behavior and approximate layout; they do not certify native rendering,
+file pickers, operating-system clipboard integration, input methods, or high DPI. Native acceptance
+results are recorded separately in [the mainline plan](docs/MAINLINE.md).
 
 ## Privacy and License
 
