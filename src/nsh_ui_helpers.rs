@@ -55,6 +55,30 @@ pub(super) fn tr(snapshot: Signal<NshSnapshot>, key: &'static str) -> String {
     })
 }
 
+pub(super) fn workspace_font(snapshot: Signal<NshSnapshot>) -> &'static str {
+    if cfg!(windows) && snapshot.with(|state| state.locale == "zh-CN") {
+        // The Windows reference resolves its sans-serif text to this real face.
+        r#""Microsoft YaHei", Inter, "SF Pro Display", "PingFang SC", "Noto Sans CJK SC", sans-serif"#
+    } else {
+        UI_FONT
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn windows_symbol_font(
+    snapshot: Signal<NshSnapshot>,
+    symbol: &'static str,
+) -> &'static str {
+    if snapshot.with(|state| state.locale == "zh-CN") {
+        match symbol {
+            "≋" => r#""Cambria Math", "Segoe UI Symbol", sans-serif"#,
+            _ => r#""Microsoft YaHei", "Segoe UI Symbol", sans-serif"#,
+        }
+    } else {
+        "Segoe UI Symbol"
+    }
+}
+
 pub(super) fn section_title(snapshot: Signal<NshSnapshot>, key: &'static str) -> impl IntoElement {
     text(move || tr(snapshot, key))
         .text_size(px(16.32))
@@ -200,7 +224,7 @@ pub(super) fn page_heading(
             text(move || tr(snapshot, title))
                 .test_id("page-title")
                 .mt(px(12.8))
-                .max_w(move || heading_width(viewport.get()))
+                .max_w(move || heading_width(snapshot, viewport.get()))
                 .text_size(move || px(heading_size(viewport.get())))
                 .line_height(move || px(heading_size(viewport.get()) * 0.98))
                 .letter_spacing(move || px(heading_size(viewport.get()) * -0.055))
@@ -220,9 +244,9 @@ fn heading_size(width: f32) -> f32 {
     (23.2 + 0.024 * width).clamp(35.2, 58.4)
 }
 
-fn heading_width(width: f32) -> Points {
+fn heading_width(snapshot: Signal<NshSnapshot>, width: f32) -> Points {
     let size = heading_size(width) * font_scale();
-    let font = format!("700 {size}px {UI_FONT}");
+    let font = format!("700 {size}px {}", workspace_font(snapshot));
     px(measure_text(&font, "0").0 * 12.0)
 }
 

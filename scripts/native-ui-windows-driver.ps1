@@ -243,6 +243,33 @@ function Required-Control($Match, [bool]$Scroll = $true) {
     return $control
 }
 
+function Positioned-Choice($Match) {
+    $control = Required-Control $Match
+    $client = [NativeAcceptanceWin+Rect]::new()
+    $origin = [NativeAcceptanceWin+Point]::new()
+    if (-not [NativeAcceptanceWin]::GetClientRect($script:handle, [ref]$client) -or
+        -not [NativeAcceptanceWin]::ClientToScreen($script:handle, [ref]$origin)) {
+        throw 'The real native client bounds are unavailable for choice positioning.'
+    }
+    $width = $client.Right - $client.Left; $height = $client.Bottom - $client.Top
+    $middle = $origin.Y + $height / 2
+    for ($step = 0; $step -lt 20; $step++) {
+        $bounds = $control.Current.BoundingRectangle
+        if ($bounds.IsEmpty -or $bounds.Width -le 0 -or $bounds.Height -le 0) { throw 'The native choice has no real bounding rectangle.' }
+        $center = $bounds.Y + $bounds.Height / 2
+        $contained = $bounds.Left -ge $origin.X -and $bounds.Top -ge $origin.Y -and
+            $bounds.Right -le ($origin.X + $width) -and $bounds.Bottom -le ($origin.Y + $height)
+        if ($contained -and [Math]::Abs($center - $middle) -le $height * 0.15) { return $control }
+        # Use real wheel events in the observed workspace. A partially visible
+        # anchor must not open a popup beyond the native client edge.
+        $delta = if ($center -gt $middle) { -120 } else { 120 }
+        Scroll-Main $delta
+        Start-Sleep -Milliseconds 80
+        $control = Required-Control $Match $false
+    }
+    throw 'The native choice could not be placed fully inside the middle of the client viewport.'
+}
+
 function Activate($Control) {
     if (-not $Control.Current.IsEnabled) { throw 'The requested native control is disabled.' }
     $pattern = $null
@@ -274,8 +301,11 @@ function Summary($Control) {
         name = $current.Name; id = $current.AutomationId
         role = $current.ControlType.ProgrammaticName.Replace('ControlType.', '')
         enabled = $current.IsEnabled; offscreen = $current.IsOffscreen
-        focused = $current.HasKeyboardFocus
+        focused = $current.HasKeyboardFocus; process_id = $current.ProcessId
+        native_window_handle = $current.NativeWindowHandle
     }
+    $bounds = $current.BoundingRectangle
+    if (-not $bounds.IsEmpty) { $result.bounds = @{ x = $bounds.X; y = $bounds.Y; width = $bounds.Width; height = $bounds.Height } }
     $patterns = [ordered]@{
         Invoke = [Windows.Automation.InvokePattern]::Pattern
         SelectionItem = [Windows.Automation.SelectionItemPattern]::Pattern
@@ -297,8 +327,10 @@ function Summary($Control) {
     return $result
 }
 
-function Set-Text($Control, [string]$Value) {
+function Edit-Text($Control, [string]$Value, [bool]$VerifyAccepted) {
     $clipboardBefore = [Windows.Forms.Clipboard]::GetDataObject()
+    $hadUnicodeText = [Windows.Forms.Clipboard]::ContainsText([Windows.Forms.TextDataFormat]::UnicodeText)
+    $unicodeTextBefore = if ($hadUnicodeText) { [Windows.Forms.Clipboard]::GetText([Windows.Forms.TextDataFormat]::UnicodeText) } else { $null }
     try {
         $native = [IntPtr]$Control.Current.NativeWindowHandle
         $owner = if ($native -ne [IntPtr]::Zero) { [NativeAcceptanceWin]::GetAncestor($native, 2) } else { $script:handle }
@@ -315,28 +347,79 @@ function Set-Text($Control, [string]$Value) {
         } else {
             [Windows.Forms.SendKeys]::SendWait('^a{BACKSPACE}')
         }
-        # Keep the paste source until the input has consumed it. A rejected
-        # boundary edit may retain its previous value; the caller must verify
-        # the real error/result, so sending these keys never certifies success.
-        $deadline = [DateTime]::UtcNow.AddSeconds(2)
-        while ([DateTime]::UtcNow -lt $deadline) {
-            if ([string](Read-Value $Control) -ceq $Value) { break }
+        # Preserve the paste source for a bounded interval. Rejection and
+        # clearing probes delegate their outcome to explicit case assertions.
+        $settle = [DateTime]::UtcNow.AddSeconds(1)
+        while ([DateTime]::UtcNow -lt $settle) {
+            if (-not $Control.Current.HasKeyboardFocus) { throw 'Native focus changed during the requested input edit.' }
             Start-Sleep -Milliseconds 40
+        }
+        if ($VerifyAccepted) {
+            $confirmed = $false
+            $deadline = [DateTime]::UtcNow.AddSeconds(3)
+            while ([DateTime]::UtcNow -lt $deadline) {
+                if (-not $Control.Current.HasKeyboardFocus) { throw 'Native focus changed before input readback.' }
+                if ([string](Read-Value $Control) -ceq $Value -and $Control.Current.HasKeyboardFocus) {
+                    $confirmed = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 40
+            }
+            if (-not $confirmed) { throw 'The complete native input value did not match the requested accepted edit.' }
         }
     } finally {
         if ($null -eq $clipboardBefore) { [Windows.Forms.Clipboard]::Clear() }
         else { [Windows.Forms.Clipboard]::SetDataObject($clipboardBefore, $true) }
+        $hasUnicodeText = [Windows.Forms.Clipboard]::ContainsText([Windows.Forms.TextDataFormat]::UnicodeText)
+        if ($hasUnicodeText -ne $hadUnicodeText) { throw 'The previous clipboard UnicodeText presence was not restored.' }
+        if ($hadUnicodeText -and [Windows.Forms.Clipboard]::GetText([Windows.Forms.TextDataFormat]::UnicodeText) -cne $unicodeTextBefore) {
+            throw 'The previous clipboard UnicodeText content was not restored.'
+        }
     }
+    $mechanism = if ($Value.Length) { 'Native Ctrl+A / clipboard paste' } else { 'Native Ctrl+A / BackSpace' }
+    $result = @{
+        dispatched = $true; focus_confirmed = $true; clipboard_restored = $true
+        clipboard_restore_verified = 'UnicodeText content or its absence'
+        other_clipboard_formats_verified = $false; input_mechanism = $mechanism
+    }
+    if ($VerifyAccepted) {
+        $result.accepted = $true
+        $result.exact_native_value_confirmed = $true
+        $result.confirmed_utf8_bytes = [Text.Encoding]::UTF8.GetByteCount($Value)
+    } else {
+        $result.accepted = $null; $result.confirmed_value = $null
+        $result.verification_delegated = $true; $result.bounded_settle_ms = 1000
+    }
+    return $result
+}
+
+function Set-Text($Control, [string]$Value) {
+    return (Edit-Text $Control $Value $true)
 }
 
 function Dialog($Request) {
     $dialog = $null
     $deadline = [DateTime]::UtcNow.AddSeconds(12)
     while ([DateTime]::UtcNow -lt $deadline) {
-        foreach ($candidate in (Roots)) {
-            if ($candidate.Current.NativeWindowHandle -ne $script:handle.ToInt64() -and -not $candidate.Current.IsOffscreen) {
-                $dialog = $candidate; break
+        foreach ($root in (Roots)) {
+            # Owned common dialogs can be UIA descendants of the application
+            # window, rather than direct children of the desktop root.
+            $windowCondition = [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Window)
+            $candidates = @($root) + @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $windowCondition))
+            foreach ($candidate in $candidates) {
+                $current = $candidate.Current
+                $handle = [IntPtr]$current.NativeWindowHandle
+                $ownerPid = [uint32]0
+                [void][NativeAcceptanceWin]::GetWindowThreadProcessId($handle, [ref]$ownerPid)
+                if ($current.ControlType -eq [Windows.Automation.ControlType]::Window -and
+                    $handle -ne [IntPtr]::Zero -and $handle -ne $script:handle -and
+                    [NativeAcceptanceWin]::IsWindow($handle) -and $ownerPid -eq $script:targetProcess.Id -and
+                    $current.ProcessId -eq $script:targetProcess.Id -and -not $current.IsOffscreen) {
+                    $dialog = $candidate; break
+                }
             }
+            if ($null -ne $dialog) { break }
         }
         if ($null -ne $dialog) { break }
         Start-Sleep -Milliseconds 100
@@ -349,7 +432,7 @@ function Dialog($Request) {
         Start-Sleep -Milliseconds 100
         $address = [Windows.Automation.AutomationElement]::FocusedElement
         if ($address.Current.ControlType -ne [Windows.Automation.ControlType]::Edit) { throw 'The native folder picker address field did not accept focus.' }
-        Set-Text $address $path
+        $null = Set-Text $address $path
         [Windows.Forms.SendKeys]::SendWait('{ENTER}')
         Start-Sleep -Milliseconds 300
     } else {
@@ -360,7 +443,7 @@ function Dialog($Request) {
             $entry = [Windows.Automation.AutomationElement]::FocusedElement
             if ($entry.Current.ControlType -ne [Windows.Automation.ControlType]::Edit) { throw 'The native file picker filename field is unavailable.' }
         }
-        Set-Text $entry $path
+        $null = Set-Text $entry $path
     }
     $accept = $null
     foreach ($name in @([string]$Request.accept, 'Open', 'Select Folder', 'Select folder')) {
@@ -370,8 +453,9 @@ function Dialog($Request) {
     }
     if ($null -eq $accept) { throw 'The native file picker acceptance button is unavailable.' }
     $title = $dialog.Current.Name
+    $dialogHandle = $dialog.Current.NativeWindowHandle
     Activate $accept
-    return @{ title = $title; kind = $Request.kind; mechanism = 'Windows common item dialog / UI Automation' }
+    return @{ title = $title; kind = $Request.kind; mechanism = 'Windows common item dialog / UI Automation'; native_window_handle = $dialogHandle; process_id = $script:targetProcess.Id; discovery = 'PID-validated root or descendant Window, distinct from cached main HWND' }
 }
 
 function Capture([string]$Path) {
@@ -443,7 +527,8 @@ function Dispatch($Request) {
             if ($value.Length -eq 0 -and $primary.Current.IsEnabled) { throw 'The empty native receive input has an enabled receive action.' }
             return @{ empty = $value.Length -eq 0; original_utf8_bytes = [Text.Encoding]::UTF8.GetByteCount($value); mechanism = 'Native UI Automation ValuePattern / TextPattern'; real_edit_performed = $false; undo_restored = $null; clipboard_restored = $null; not_exercised = @('input_undo', 'clipboard_copy_restore') }
         }
-        'set_text' { Set-Text (Required-Control $Request.match) ([string]$Request.value); return $true }
+        'set_text' { return (Set-Text (Required-Control $Request.match) ([string]$Request.value)) }
+        'attempt_text' { return (Edit-Text (Required-Control $Request.match) ([string]$Request.value) $false) }
         'keys' {
             if ($Request.match) { (Required-Control $Request.match).SetFocus() }
             [void][NativeAcceptanceWin]::SetForegroundWindow($script:handle)
@@ -451,7 +536,7 @@ function Dispatch($Request) {
         }
         'select' {
             $Request.match | Add-Member -NotePropertyName control -NotePropertyValue choice -Force
-            Activate (Required-Control $Request.match)
+            Activate (Positioned-Choice $Request.match)
             if ($Request.match.id -eq 'language-select') {
                 $search = $null
                 $deadline = [DateTime]::UtcNow.AddSeconds(5)
@@ -461,7 +546,7 @@ function Dispatch($Request) {
                     Start-Sleep -Milliseconds 50
                 }
                 if ($null -eq $search) { throw 'The native language popup did not expose its search input.' }
-                Set-Text $search ([string]$Request.value)
+                $null = Set-Text $search ([string]$Request.value)
             }
             $option = $null
             $deadline = [DateTime]::UtcNow.AddSeconds(5)

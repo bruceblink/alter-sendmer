@@ -206,7 +206,12 @@ def unicode_ticket_byte_boundaries(acceptance, wait_for) -> dict:
     match = a.match(app, "receiver.ticketLabel", "receive-ticket", role="Edit")
     a.ui(app, "set_text", match=match, value=accepted)
     wait_for("the exact 16,384-byte native edit", lambda: a.value(app, "receiver.ticketLabel", "receive-ticket") == accepted)
-    a.ui(app, "set_text", match=match, value=rejected)
+    # A fresh error must follow this rejected edit. An unchanged old error
+    # cannot turn ignored keyboard events into a successful rejection test.
+    _assert_absent(a, app, ("workspace-error",))
+    rejected_edit = a.ui(app, "attempt_text", match=match, value=rejected)
+    if not rejected_edit.get("dispatched") or rejected_edit.get("accepted") is not None or not rejected_edit.get("verification_delegated"):
+        raise AssertionError("The rejected edit must be reported as an attempt, not an accepted input")
     error_text = a.text(app, "receiver.ticketTooLong").replace("{{max}}", "16384")
     wait_for("the native byte-limit error", lambda: a.find(app, identifier="workspace-error", contains=error_text, scroll=True))
     if a.value(app, "receiver.ticketLabel", "receive-ticket") != accepted:
@@ -217,6 +222,7 @@ def unicode_ticket_byte_boundaries(acceptance, wait_for) -> dict:
     wait_for("the replacement native input", lambda: a.value(app, "receiver.ticketLabel", "receive-ticket") == "short-value-before-paste")
     a.driver.request({"op": "clipboard_write", "value": accepted})
     a.paste_ticket(accepted)
+    _assert_absent(a, app, ("workspace-error",))
     a.driver.request({"op": "clipboard_write", "value": rejected})
     a.press(app, "receiver.pasteFromClipboard", "paste_ticket", role="Button")
     wait_for("the native paste byte-limit error", lambda: a.find(app, identifier="workspace-error", contains=error_text, scroll=True))
@@ -224,7 +230,9 @@ def unicode_ticket_byte_boundaries(acceptance, wait_for) -> dict:
         raise AssertionError("The rejected clipboard paste truncated or replaced the last accepted ticket")
     a.find(app, identifier="workspace-error", contains=error_text, scroll=True)
     a.capture(app, "unicode-ticket-byte-limit")
-    a.ui(app, "set_text", match=match, value="")
+    clear_edit = a.ui(app, "attempt_text", match=match, value="")
+    if not clear_edit.get("dispatched") or clear_edit.get("accepted") is not None or not clear_edit.get("verification_delegated"):
+        raise AssertionError("Clearing must remain unconfirmed until the native empty-input inspection")
     cleared = _inspect_empty_input(a, app, wait_for)
     return {
         "accepted_utf8_bytes": 16_384, "rejected_utf8_bytes": 16_385,
@@ -232,5 +240,7 @@ def unicode_ticket_byte_boundaries(acceptance, wait_for) -> dict:
         "accepted_sha256": hashlib.sha256(accepted.encode("utf-8")).hexdigest(),
         "native_edit_checked": True, "explicit_clipboard_paste_checked": True,
         "rejected_value_preserved_previous_input": True,
+        "rejected_edit_attempt": rejected_edit, "clear_edit_attempt": clear_edit,
+        "fresh_error_checked_before_each_rejection": True,
         "cleared_input_inspection": cleared,
     }

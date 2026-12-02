@@ -150,6 +150,40 @@ that evidence. Neither a guessed font family nor a larger global weight is a ver
 Run 46993671378 stopped at a component-helper rustfmt difference and produced no new native
 or font evidence; that formatting correction does not itself establish visual acceptance.
 
+### Resolved Windows font evidence and macOS window capture: `d1eb9f1`
+
+[CI run 46994416197](https://github.com/bruceblink/alter-sendmer/actions/runs/46994416197)
+captured all 18 Windows native pages and completed all 18 same-platform comparison sets.
+The original prototype passed the unchanged raw-byte hash checks with its required LF checkout.
+The actual checkout was `459c9b0d6d47ce781a31a8ccb33a97d54886fa32`; its tree equals the
+candidate tree `94680d87923bbe1cb213a904410446b948a1d3df`.
+
+All 18 Windows pairs were opened and reviewed. The duplicate global saved-feedback region
+is absent; 1024/1440 settings show only the footer acknowledgement. All six activity pages
+omit the redundant diagnostics card. No additional P1/P2 clipping, horizontal overflow or
+control overlap was found beyond the known font findings. Settings separators remain 1 px
+lower in the native images. The 760 settings footer is below both viewports, so these static
+images do not establish its scroll reachability. Linux's independent basic captures succeeded,
+but its accessibility-driven page sequence stopped at the initial lookup and produced no
+18-page index; its older full-page conclusions must not be transferred to this candidate.
+
+Read-only Chromium platform-font inspection resolves the prototype's Chinese headings,
+top-bar text, source button and diagonal arrow to Microsoft YaHei, including the
+`MicrosoftYaHei-Bold` face. The activity wave resolves to Cambria Math (`CambriaMath`).
+The runner's real installed-font inventory contains these families. The Segoe UI Symbol
+patch made the diagonal arrow readable but did not match these reference faces. The next
+patch therefore puts Microsoft YaHei first for Windows `zh-CN`, uses Cambria Math for the
+wave, and uses the same reactive font selection for 12ch heading and 20ch input measurement.
+Other platforms and locales retain their existing font path. New native screenshots must
+confirm the correction; metadata and source changes are not a visual pass.
+
+macOS produced two stable, nonblank native-window screenshots and both processes exited
+normally. Accessibility and screen capture were available. The observed images are
+1024×674 and 760×593, including native window chrome, rather than verified client rectangles.
+They establish startup/window evidence only. A read-only AX/display-mode probe is added to
+measure the available native controls and window geometry without guessed frame insets.
+macOS 1:1 client-area comparison and full functional acceptance remain unexecuted.
+
 ### Final candidate
 
 Use `scripts/capture-prototype-reference.py`, `scripts/capture-native-pages.py`, and

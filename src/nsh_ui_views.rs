@@ -150,7 +150,7 @@ fn has_send_source(snapshot: &NshSnapshot) -> bool {
 fn source_chooser(snapshot: Signal<NshSnapshot>, choosing: Signal<bool>) -> impl IntoElement {
     #[cfg(windows)]
     let label = text(move || format!("{} ", tr(snapshot, "workspace.chooseSource")))
-        .child(text("↗").font_family("Segoe UI Symbol"));
+        .child(text("↗").font_family(move || windows_symbol_font(snapshot, "↗")));
     #[cfg(not(windows))]
     let label = text(move || format!("{} ↗", tr(snapshot, "workspace.chooseSource")));
     button()
@@ -431,7 +431,7 @@ fn ticket_input(ticket: Signal<InputDraft>, snapshot: Signal<NshSnapshot>) -> im
         .scrollbar(true)
         .flex_grow(1.0)
         .flex_shrink(1.0)
-        .basis(ticket_preferred_width)
+        .basis(move || ticket_preferred_width(snapshot))
         .min_w(px(0.0))
         .h(px(44.0))
         .px(px(12.8))
@@ -444,10 +444,10 @@ fn ticket_input(ticket: Signal<InputDraft>, snapshot: Signal<NshSnapshot>) -> im
         .focus_visible(|s| s.border_color(ACCENT))
 }
 
-fn ticket_preferred_width() -> Points {
+fn ticket_preferred_width(snapshot: Signal<NshSnapshot>) -> Points {
     // A twenty-character basis mirrors the prototype's text input. The long
     // draft must never determine the row's intrinsic width.
-    let font = format!("400 {}px {UI_FONT}", 16.0 * font_scale());
+    let font = format!("400 {}px {}", 16.0 * font_scale(), workspace_font(snapshot));
     px(measure_text(&font, "0").0 * 20.0 + 2.0 * 12.8 + 2.0)
 }
 

@@ -76,7 +76,7 @@ pub fn AlterSendmerShell() -> impl IntoElement {
         .min_h(px(0.0))
         .bg(BACKGROUND)
         .inline_style(workspace_background)
-        .font_family(UI_FONT)
+        .font_family(move || workspace_font(snapshot))
         .text_size(px(16.0))
         .line_height(LineHeight::Multiple(1.5))
         .text_color(FOREGROUND)

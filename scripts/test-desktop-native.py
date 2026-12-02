@@ -90,8 +90,10 @@ class Acceptance:
                 "External browser/file-manager destination verification",
             ],
         }
+        self.write_json("native-functional-report.json", self.report)
         self.driver = WindowsDriver(self.output) if sys.platform == "win32" else self.linux_driver()
         self.report["driver_semantics"] = self.driver.evidence_metadata
+        self.write_json("native-functional-report.json", self.report)
 
     def linux_driver(self):
         from native_ui_linux import LinuxDriver
@@ -146,6 +148,7 @@ class Acceptance:
         with (self.output / log_name).open("wb") as log:
             app.process = subprocess.Popen([str(self.binary)], cwd=self.repo, env=environment, stdout=log, stderr=subprocess.STDOUT)
         self.report["processes"].append({"instance": app.name, "pid": app.process.pid, "launch": app.launches, "log": log_name, "started_at_utc": now()})
+        self.write_json("native-functional-report.json", self.report)
         wait_for(f"{app.name} accessible workspace", lambda: self.find(app, "workspace.title", "nav-workspace", role="Button"))
 
     def quit(self, app: Instance) -> dict:
@@ -171,13 +174,15 @@ class Acceptance:
         return evidence
 
     def case(self, name: str, operation, dependencies=()) -> None:
-        case = {"name": name, "started_at_utc": now(), "status": "blocked"}
+        case = {"name": name, "started_at_utc": now(), "status": "running"}
         self.report["cases"].append(case)
         statuses = {item["name"]: item["status"] for item in self.report["cases"]}
         unmet = [item for item in dependencies if statuses.get(item) != "passed"]
         if unmet:
+            case["status"] = "blocked"
             case["reason"] = f"Required earlier native case did not pass: {', '.join(unmet)}"
         else:
+            self.write_json("native-functional-report.json", self.report)
             try:
                 case["evidence"] = operation()
                 case["status"] = "passed"
@@ -185,6 +190,7 @@ class Acceptance:
                 case["status"] = "failed"
                 case["error"] = self.redact(f"{type(error).__name__}: {error}")
                 (self.output / f"{name}-error.txt").write_text(self.redact(traceback.format_exc()), encoding="utf-8")
+                self.write_json("native-functional-report.json", self.report)
                 for app in self.instances:
                     if app.process is not None and app.process.poll() is None:
                         try:
@@ -206,7 +212,13 @@ class Acceptance:
         return text
 
     def write_json(self, name: str, value) -> None:
-        (self.output / name).write_text(self.redact(json.dumps(value, ensure_ascii=False, indent=2)) + "\n", encoding="utf-8")
+        target = self.output / name
+        temporary = target.with_name(target.name + ".tmp")
+        with temporary.open("w", encoding="utf-8") as stream:
+            stream.write(self.redact(json.dumps(value, ensure_ascii=False, indent=2)) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(target)
 
     def startup(self) -> dict:
         for app in self.instances:
@@ -537,7 +549,13 @@ class Acceptance:
         for app in self.instances:
             if app.process is None:
                 continue
-            entry = {"instance": app.name, "pid": app.process.pid, "forced": False}
+            entry = {
+                "instance": app.name, "pid": app.process.pid, "forced": False,
+                "status": "running", "exit_code": None,
+                "running_before_cleanup": app.process.poll() is None,
+            }
+            self.report["cleanup"].append(entry)
+            self.write_json("native-functional-report.json", self.report)
             if app.process.poll() is None:
                 try:
                     self.ui(app, "close")
@@ -551,7 +569,8 @@ class Acceptance:
                         app.process.kill()
                         app.process.wait(timeout=3)
             entry["exit_code"] = app.process.poll()
-            self.report["cleanup"].append(entry)
+            entry["status"] = "completed"
+            self.write_json("native-functional-report.json", self.report)
         try:
             self.driver.close()
         except Exception as error:
@@ -606,6 +625,7 @@ class Acceptance:
             ("native-graceful-shutdown", self.shutdown, ("native-startup-and-client-sizes",)),
         )
         self.report["planned_cases"] = [item[0] for item in plan]
+        self.write_json("native-functional-report.json", self.report)
         completed_all_cases = False
         try:
             for name, operation, dependencies in plan:
@@ -613,9 +633,18 @@ class Acceptance:
             completed_all_cases = True
         except BaseException as error:
             self.report["aborted"] = self.redact(f"{type(error).__name__}: {error}")
+            for case in self.report["cases"]:
+                if case["status"] == "running":
+                    case["status"] = "aborted"
+                    case["finished_at_utc"] = now()
+            self.write_json("native-functional-report.json", self.report)
+            (self.output / "aborted-error.txt").write_text(self.redact(traceback.format_exc()), encoding="utf-8")
             raise
         finally:
-            self.cleanup()
+            try:
+                self.cleanup()
+            except BaseException as error:
+                self.report["cleanup_error"] = self.redact(f"{type(error).__name__}: {error}")
             passed = completed_all_cases and len(self.report["cases"]) == len(plan) and all(case["status"] == "passed" for case in self.report["cases"])
             clean = all(not item["forced"] and item["exit_code"] == 0 for item in self.report["cleanup"])
             self.report["status"] = "passed" if passed and clean and not self.report.get("cleanup_error") else "failed"

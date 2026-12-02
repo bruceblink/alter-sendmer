@@ -248,7 +248,7 @@ fn nav_button(
     let symbol_text = text(symbol);
     #[cfg(windows)]
     let symbol_text = if matches!(symbol, "↗" | "≋") {
-        symbol_text.font_family("Segoe UI Symbol")
+        symbol_text.font_family(move || windows_symbol_font(snapshot, symbol))
     } else {
         symbol_text
     };

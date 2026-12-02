@@ -112,6 +112,10 @@ jobs:
         if: always() && steps.build-native.outcome == 'success' && runner.os == 'macOS'
         timeout-minutes: 5
         run: python3 scripts/capture-ui-acceptance-macos.py "$RUNNER_TEMP/alter-sendmer-native"
+      - name: Inspect macOS accessibility and display geometry
+        if: always() && steps.build-native.outcome == 'success' && runner.os == 'macOS'
+        timeout-minutes: 4
+        run: python3 scripts/native_ui_macos.py "$RUNNER_TEMP/alter-sendmer-native/probe" --binary target/debug/alter-sendmer
       - name: Exercise Windows native desktop workflows
         if: always() && steps.build-native.outcome == 'success' && runner.os == 'Windows'
         timeout-minutes: 15

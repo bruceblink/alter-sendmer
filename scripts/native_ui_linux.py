@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from collections import deque
+from datetime import datetime, timezone
+import faulthandler
+import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import time
 import uuid
@@ -22,17 +26,29 @@ def run(*args: str, timeout: float = 8, check: bool = True) -> str:
 
 
 class LinuxDriver:
+    role_names = {
+        "push button": "Button", "button": "Button", "text": "Edit", "entry": "Edit",
+        "password text": "Edit", "label": "Text", "static": "Text",
+        "combo box": "ComboBox", "check box": "CheckBox", "toggle button": "CheckBox",
+    }
     evidence_metadata = {
-        "accessibility": "AT-SPI; desktop/application cache mask NONE; live D-Bus properties and interfaces",
+        "accessibility": "AT-SPI; desktop registration cache retained; application cache limited to PARENT|CHILDREN; live names, roles, states and interfaces",
         "upstream_limitation": "accesskit_atspi_common 0.19.1 can report raw ENABLED for a disabled button",
         "effective_enabled": "For action controls: raw_enabled AND live Action.get_n_actions() > 0; raw_enabled and action_count are retained separately",
         "empty_edit": "Only explicit inspect_empty_edit performs the reversible real input probe; ordinary clipboard reads do not certify empty text",
+        "input": "set_text verifies focus and exact native text before success; attempt_text only dispatches a bounded real edit and delegates result verification to the case",
+        "request_deadline_seconds": 25,
+        "native_stack_dump_seconds": 20,
+        "request_deadline": "SIGALRM bounds Python dispatch; individual AT-SPI calls retain their 1500ms timeout; each request is journaled without input values",
+        "request_deadline_limitation": "The signal is handled when Python regains control; it cannot hard-interrupt a nonreturning native C call",
     }
 
     def __init__(self, output: Path):
         if os.environ.get("ALTER_SENDMER_NATIVE_PRIVATE_SESSION") != "1":
             raise RuntimeError("Linux native automation requires test-desktop-native-linux.sh and its private D-Bus/XDG session")
         self.output = output
+        self.request_sequence = 0
+        self.request_journal = None
         self.clipboard: subprocess.Popen | None = None
         self.windows: dict[int, str] = {}
         self.wm_log = (output / "openbox.log").open("wb")
@@ -49,6 +65,7 @@ class LinuxDriver:
                 raise RuntimeError("The private AT-SPI bus did not enable accessibility")
             Atspi.init()
             Atspi.set_timeout(1500, 1500)
+            self.stack_log = (output / "native-driver-stacks.log").open("a", encoding="utf-8")
         except BaseException:
             try:
                 if hasattr(self, "a11y_previous"):
@@ -86,45 +103,48 @@ class LinuxDriver:
             context.iteration(False)
 
     def roots(self, pid: int | None = None) -> list:
+        self.stage("roots/pump")
         self.pump()
+        self.stage("roots/get_desktop")
         desktop = Atspi.get_desktop(0)
-        # libatspi 2.52 cannot consume this provider's newer cache-event
-        # signatures. Query live interfaces/states instead of retaining the
-        # first disabled state of controls that later become actionable.
-        desktop.set_cache_mask(Atspi.Cache.NONE)
-        desktop.clear_cache()
+        # Preserve the registry/children path used by successful native runs.
+        # The application mask below excludes all dynamic properties: old
+        # state/interface cache bits cannot satisfy libatspi's mask check.
         roots = []
+        self.stage("roots/desktop_child_count")
         for index in range(desktop.get_child_count()):
+            self.stage("roots/desktop_child", child_index=index)
             child = desktop.get_child_at_index(index)
+            self.stage("roots/application_pid", child_index=index)
             if child is not None and (pid is None or child.get_process_id() == pid):
-                child.set_cache_mask(Atspi.Cache.NONE)
-                child.clear_cache()
+                self.stage("roots/application_structure_cache", child_index=index)
+                child.set_cache_mask(Atspi.Cache.PARENT | Atspi.Cache.CHILDREN)
                 roots.append(child)
+        self.stage("roots/ready", applications=len(roots))
         return roots
 
+    def stage(self, name: str, **extra) -> None:
+        if self.request_journal is not None:
+            self.request_journal("stage", stage=name, **extra)
+
     @staticmethod
-    def elements(roots) -> list:
-        result, pending = [], deque(roots)
-        while pending and len(result) < 3000:
+    def elements(roots):
+        count, pending = 0, deque(roots)
+        while pending and count < 3000:
             element = pending.popleft()
             if element is None:
                 continue
-            result.append(element)
+            count += 1
+            yield element
             try:
                 for index in range(element.get_child_count()):
                     pending.append(element.get_child_at_index(index))
             except GLib.Error:
                 continue
-        return result
 
     @staticmethod
     def summary(element) -> dict:
         states = element.get_state_set()
-        roles = {
-            "push button": "Button", "button": "Button", "text": "Edit", "entry": "Edit",
-            "password text": "Edit", "label": "Text", "static": "Text",
-            "combo box": "ComboBox", "check box": "CheckBox", "toggle button": "CheckBox",
-        }
         role = element.get_role_name()
         raw_enabled = states.contains(Atspi.StateType.ENABLED)
         action = element.get_action_iface()
@@ -132,7 +152,7 @@ class LinuxDriver:
         needs_action = role in ("push button", "button", "check box", "toggle button", "combo box")
         result = {
             "name": element.get_name() or "", "id": element.get_accessible_id() or "",
-            "role": roles.get(role, role), "native_role": role,
+            "role": LinuxDriver.role_names.get(role, role), "native_role": role,
             # accesskit_atspi_common 0.19.1 reports ENABLED even for disabled
             # buttons. NSH removes their Click/Focus actions. Keep both facts;
             # never claim that the incorrect upstream ENABLED bit was fixed.
@@ -149,33 +169,48 @@ class LinuxDriver:
         return result
 
     def find_in(self, roots, match: dict):
-        matches = []
+        matches, identified = [], []
+        occurrence = match.get("occurrence", 0)
         for element in self.elements(roots):
             try:
-                data = self.summary(element)
-                if data["offscreen"]:
+                # Filter identity before requesting live states/interfaces.
+                # Most traversed nodes cannot match this specific control.
+                identifier = element.get_accessible_id() or ""
+                exact_id = bool(match.get("id") and match["id"] == identifier)
+                if not exact_id and not match.get("name") and not match.get("contains"):
                     continue
-                if match.get("role") and match["role"] != data["role"]:
-                    continue
-                if match.get("name") and match["name"] != data["name"]:
-                    continue
-                if match.get("contains") and match["contains"] not in data["name"]:
-                    continue
-                if match.get("control"):
-                    if match["control"] == "choice" and data["role"] != "ComboBox":
+                if match.get("name") or match.get("contains"):
+                    name = element.get_name() or ""
+                    if match.get("name") and match["name"] != name:
                         continue
-                    if match["control"] == "toggle" and data["native_role"] not in ("check box", "toggle button"):
+                    if match.get("contains") and match["contains"] not in name:
+                        continue
+                native_role = element.get_role_name()
+                role = self.role_names.get(native_role, native_role)
+                if match.get("role") and match["role"] != role:
+                    continue
+                if not element.get_state_set().contains(Atspi.StateType.SHOWING):
+                    continue
+                control = match.get("control")
+                if control:
+                    if control == "choice" and role != "ComboBox":
+                        continue
+                    if control == "toggle" and native_role not in ("check box", "toggle button"):
                         continue
                     action = element.get_action_iface()
                     if action is None or action.get_n_actions() == 0:
                         continue
-                if match.get("id") == data["id"] and match.get("id") or match.get("name") or match.get("contains"):
-                    matches.append(element)
+                if exact_id:
+                    identified.append(element)
+                    if len(identified) > occurrence:
+                        return identified[occurrence]
+                matches.append(element)
+                if not match.get("id") and len(matches) > occurrence:
+                    return matches[occurrence]
             except GLib.Error:
                 continue
-        identified = [item for item in matches if match.get("id") and item.get_accessible_id() == match["id"]]
         candidates = identified or matches
-        return candidates[match.get("occurrence", 0)] if candidates else None
+        return candidates[occurrence] if len(candidates) > occurrence else None
 
     def window(self, pid: int) -> str:
         if pid not in self.windows:
@@ -362,19 +397,55 @@ class LinuxDriver:
             "limitation": "The probe temporarily emits real input changes; absence of old transfer state must be checked before invoking it",
         }
 
-    def set_text(self, pid: int, element, value: str) -> None:
-        self.activate_window(pid)
-        component = element.get_component_iface()
-        if component is None or not component.grab_focus():
-            raise RuntimeError("The native input did not accept focus")
-        editable = element.get_editable_text_iface()
-        if editable is not None and editable.set_text_contents(value):
-            return
-        if value == "":
-            run("xdotool", "key", "--clearmodifiers", "ctrl+a", "BackSpace")
-            return
-        self.clipboard_write(value)
-        run("xdotool", "key", "--clearmodifiers", "ctrl+a", "ctrl+v")
+    def set_text(self, pid: int, element, value: str) -> dict:
+        if value == "" and element.get_text_iface() is None:
+            raise RuntimeError("This input has no native readable empty value; use explicit attempt_text followed by inspect_empty_edit")
+        return self.edit_text(pid, element, value, verify_accepted=True)
+
+    def edit_text(self, pid: int, element, value: str, *, verify_accepted: bool) -> dict:
+        original_owner = clipboard_owner()
+        original = self.clipboard_read() if original_owner else b""
+        mechanism = "Native Ctrl+A / clipboard paste" if value else "Native Ctrl+A / BackSpace"
+        try:
+            self.focus_edit(pid, element)
+            if value:
+                self.clipboard_write(value)
+                run("xdotool", "key", "--clearmodifiers", "--delay", "100", "ctrl+a", "ctrl+v")
+            else:
+                run("xdotool", "key", "--clearmodifiers", "--delay", "100", "ctrl+a", "BackSpace")
+            # Keep the paste source intact while native input events settle.
+            # A rejected edit cannot be certified by its unchanged old value.
+            settle = time.monotonic() + 1
+            while time.monotonic() < settle:
+                self.pump()
+                if not self.summary(element)["focused"]:
+                    raise RuntimeError("Native focus changed during the requested input edit")
+                time.sleep(0.04)
+            if verify_accepted:
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    if not self.summary(element)["focused"]:
+                        raise RuntimeError("Native focus changed before input readback")
+                    observed = self.value(pid, element)
+                    if observed == value and self.summary(element)["focused"]:
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise RuntimeError("The complete native input value did not match the requested accepted edit")
+        finally:
+            self.restore_clipboard(original_owner, original)
+        if not verify_accepted:
+            return {
+                "dispatched": True, "accepted": None, "confirmed_value": None,
+                "verification_delegated": True, "focus_confirmed": True,
+                "clipboard_restored": True, "input_mechanism": mechanism,
+                "bounded_settle_ms": 1000,
+            }
+        return {
+            "dispatched": True, "accepted": True, "exact_native_value_confirmed": True,
+            "confirmed_utf8_bytes": len(value.encode("utf-8")), "focus_confirmed": True,
+            "clipboard_restored": True, "input_mechanism": mechanism,
+        }
 
     @staticmethod
     def clipboard_read() -> bytes:
@@ -443,6 +514,49 @@ class LinuxDriver:
         return {"title": title, "kind": request["kind"], "mechanism": "Linux native file chooser / AT-SPI"}
 
     def request(self, request: dict):
+        self.request_sequence += 1
+        started = time.monotonic()
+        match = request.get("match", {})
+        identity = {
+            "request_id": self.request_sequence, "op": request["op"], "pid": request.get("pid"),
+            "target_id": match.get("id"), "target_role": match.get("role"),
+        }
+
+        def journal(phase: str, **extra) -> None:
+            event = {
+                **identity, "phase": phase, "at_utc": datetime.now(timezone.utc).isoformat(),
+                "elapsed_ms": round((time.monotonic() - started) * 1000), **extra,
+            }
+            with (self.output / "native-driver-requests.jsonl").open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(event) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+
+        def expired(_signum, _frame):
+            raise TimeoutError(f"Linux native request exceeded 25 seconds: {identity}")
+
+        previous_handler = signal.signal(signal.SIGALRM, expired)
+        previous_timer = signal.setitimer(signal.ITIMER_REAL, 25)
+        self.request_journal = journal
+        try:
+            faulthandler.dump_traceback_later(20, file=self.stack_log)
+            journal("begin")
+            result = self.dispatch(request)
+            journal("returned")
+            return result
+        except BaseException as error:
+            journal("error", error_type=type(error).__name__)
+            raise
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+            self.request_journal = None
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous_handler)
+            if previous_timer[0] > 0:
+                remaining = max(0.001, previous_timer[0] - (time.monotonic() - started))
+                signal.setitimer(signal.ITIMER_REAL, remaining, previous_timer[1])
+
+    def dispatch(self, request: dict):
         op, pid = request["op"], request.get("pid", 0)
         if op == "clipboard_write":
             self.clipboard_write(request["value"])
@@ -468,7 +582,9 @@ class LinuxDriver:
         elif op == "inspect_empty_edit":
             return self.inspect_empty_edit(pid, request)
         elif op == "set_text":
-            self.set_text(pid, self.required(pid, request["match"]), request["value"])
+            return self.set_text(pid, self.required(pid, request["match"]), request["value"])
+        elif op == "attempt_text":
+            return self.edit_text(pid, self.required(pid, request["match"]), request["value"], verify_accepted=False)
         elif op == "keys":
             self.activate_window(pid)
             if request.get("match"):
@@ -540,6 +656,7 @@ class LinuxDriver:
 
     def close(self) -> None:
         errors = []
+        faulthandler.cancel_dump_traceback_later()
         if self.clipboard is not None and self.clipboard.poll() is None:
             self.clipboard.terminate()
             try:
@@ -564,5 +681,6 @@ class LinuxDriver:
                 self.wm.wait(timeout=3)
                 errors.append("Private window manager needed forced termination")
         self.wm_log.close()
+        self.stack_log.close()
         if errors:
             raise RuntimeError("; ".join(errors))

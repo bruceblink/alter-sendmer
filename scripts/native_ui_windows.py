@@ -10,7 +10,8 @@ import threading
 class WindowsDriver:
     evidence_metadata = {
         "accessibility": "Windows UI Automation; real native window and modal handles",
-        "input": "Focused native keyboard edits with clipboard restoration; case assertions verify actual text and persistence",
+        "input": "set_text requires native focus and exact ValuePattern/TextPattern readback; attempt_text only dispatches a bounded real edit and delegates result verification to the case",
+        "clipboard": "Edit operations restore the original data object and verify UnicodeText content or absence; other formats are not independently compared",
         "empty_edit": "Read-only ValuePattern/TextPattern inspection; input Undo and clipboard-copy restoration are not exercised by this inspection",
     }
 

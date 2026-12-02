@@ -149,6 +149,7 @@ macOS 当前只有单独窗口截图脚本，没有上述十二项功能 runner�
 | `ce1ffd15fb0a3b2415fd073561f121cc2610e85a` / [46990023104](https://github.com/bruceblink/alter-sendmer/actions/runs/46990023104) | 格式检查定位到圆形状态指示器的一行排版 | fmt 失败；后续检查未执行。`9339ee2` 只修正该 rustfmt 排版 |
 | `9339ee2c3dd9025f8ef97b454d87abb0ba27833a` / [46990482557](https://github.com/bruceblink/alter-sendmer/actions/runs/46990482557) | 三平台 size、fmt、check、strict Clippy、102 项测试和 build 通过；Windows/Linux 各生成 18 张真实页面图；Linux 完成同平台 18 对无缩放比较 | 两平台 N02 在不可见 Français 选项处失败，依赖用例 blocked；N07 原生选择器识别失败；Linux N08 的 AT-SPI Enabled 位断言失败；Windows N09 关闭超时。Windows 基准原文 hash 因 CRLF 检出失败；macOS helper 首次 inspect 返回 SIGTRAP，未生成截图 |
 | `021e28462c2cc371bad5c93aa9f5bdb56bfd5ba7` / [46993671378](https://github.com/bruceblink/alter-sendmer/actions/runs/46993671378) | fmt 定位到新增组件测试辅助函数 `find_id` 的方法链排版 | 格式门禁失败；原生交互、字体元数据和修正后截图未执行，不能沿用上一轮结论 |
+| `d1eb9f172209de473b7e793ce14a147ed9c34376` / [46994416197](https://github.com/bruceblink/alter-sendmer/actions/runs/46994416197) | 三平台 103 项测试和代码质量门禁通过；Windows 完成基础窗口、18 页客户区截图及同平台原型比较；Linux 基础两尺寸客户区截图通过；macOS 两种窗口均取得稳定截图并正常退出 | Windows N02 的缓存保留下拉框贴近视口底部，目标选项不可见；N07 未识别主窗口下的原生目录对话框；依赖用例 blocked。Linux 首次可访问性查询阻塞，功能步骤达到既定 840 秒上限，18 页步骤也达到其 5 分钟上限；未形成用例结果或完整页面索引。macOS 尚无客户区像素验证或完整功能结果 |
 
 第二轮 CI 实际 checkout 为 PR merge commit `0b9c1b580b96ae26d780ceb34a2a5291f82b5bf9`。
 GitHub Git 数据确认该提交与候选 `11aebd9` 的 tree 均为
@@ -165,6 +166,29 @@ Linux 功能与 18 页截图使用同一个已剥离调试段的二进制，SHA-
 Linux N01/N09、Windows N01/N08 通过，其余状态按该轮原始报告保留。
 macOS 的旧 helper 未保留失败 stderr，所以“进程尚未完成应用注册”只是有代码依据的候选原因。
 后续修改允许在 30 秒启动等待内观测未注册状态，并保留 helper 错误详情；尚需新一轮原生执行证明。
+
+`d1eb9f1` 一轮实际 checkout 为 `459c9b0d6d47ce781a31a8ccb33a97d54886fa32`。
+GitHub Git 数据确认其 tree 与候选同为 `94680d87923bbe1cb213a904410446b948a1d3df`。
+Windows 实际二进制 SHA-256 为 `92448e69d3567082ca678affd24bb25a4cd7028aeebdc96fed39c43fe2602525`；
+macOS 对应 SHA-256 为 `1bbcdce46f09f9da90ebe0cf833b4ac6f634cb8ba599bca23dd65414fa8f3ca3`。
+Linux 两尺寸基础截图记录的二进制 SHA-256 为 `e313c8826d1abc9497e5a16c043a27e004447873aeef4e52c49f23a547aa97e9`。
+Linux 功能目录只留下发送进程日志，接收进程尚未启动；没有完整的逐进程退出证据。
+因此这轮既不能判定真实传输失败，也不能记为功能或清理通过。后续报告增加原子落盘的
+用例开始/错误/中断状态和不含输入内容的原生请求日志，保留原有总时限。
+全桌面 `Cache.NONE` 与递归清缓存是有代码依据的候选原因，旧包没有 C 栈，不能确定
+具体死等函数。后续修正保留桌面注册缓存，仅在应用内部保留 `PARENT|CHILDREN` 结构缓存；
+名称、角色、状态和接口仍从真实节点读取。候选控件先按身份筛选，再读取实时状态与 Action。
+每个原生请求另有 20 秒 Python 栈记录和 25 秒调度截止；若 C 调用不返回，Python 信号
+不能硬中断它，因此外层总时限仍保留。
+Windows N01/N08/N09 通过。macOS 实际记录 `AXIsProcessTrusted=true` 与屏幕捕获能力可用。
+两张窗口图分别为 1024×674 和 760×593，包含原生窗框，不能把它们当作请求的
+1024×720 与 760×560 客户区图。新增 AX/显示模式探针用于采集真实控件和几何信息，
+不修改显示模式、不推定标题栏高度，其 `collected` 也不等于功能或视觉通过。
+
+自动审查指出普通输入不能在回读超时后返回成功。Windows/Linux 的 `set_text` 现要求
+真实焦点、完整原生值回读一致以及剪贴板恢复。仅 N12 的预期拒绝与清空步骤使用
+`attempt_text`；该操作返回 `accepted=null`，由后续的新错误、保留值或真实空值断言判定。
+两次超限拒绝之前都先检查不存在旧错误。新的驱动行为仍须通过后续原生执行复验。
 
 这些已完成轮次不替代最终候选表。后续产品或验收脚本修改需要各自的复验记录。
 
@@ -228,6 +252,7 @@ macOS 需要实际桌面会话、Swift 编译器和系统允许的窗口捕获�
 
 ```sh
 python3 scripts/capture-ui-acceptance-macos.py /tmp/alter-sendmer-macos-RUN_ID --binary target/debug/alter-sendmer --locale en --theme dark
+python3 scripts/native_ui_macos.py /tmp/alter-sendmer-macos-probe-RUN_ID --binary target/debug/alter-sendmer
 python3 scripts/capture-prototype-reference.py /tmp/alter-sendmer-reference-RUN_ID
 python3 scripts/compare-ui-screenshots.py <reference.png> <native.png> \
   --output /tmp/alter-sendmer-comparison-RUN_ID \
@@ -235,6 +260,8 @@ python3 scripts/compare-ui-screenshots.py <reference.png> <native.png> \
 ```
 
 原型捕获需要 Playwright/Chromium；图片比较需要 Pillow。macOS 当前窗框截图不能直接传入客户区等尺寸对比并宣称通过。
+AX 探针保留实际控件树、可执行 Action、可写 Value、窗口边界及显示模式清单。
+没有唯一可验证客户区时记录 `unavailable`，不使用固定窗框补偿。其正常退出只证明采集完成。
 
 ### 回填所需字段
 
