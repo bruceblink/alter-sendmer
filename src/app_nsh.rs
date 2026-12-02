@@ -179,6 +179,7 @@ impl AlterSendmeApp {
                     "receive"
                 }),
                 outcome: history_outcome_label(&entry.outcome, self.locale),
+                outcome_code: entry.outcome.clone(),
                 timestamp: format_history_timestamp(&entry.date),
                 detail: history_detail(entry, self.locale),
             })

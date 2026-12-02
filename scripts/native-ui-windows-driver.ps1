@@ -308,12 +308,17 @@ function Dispatch($Request) {
             $outer = [NativeAcceptanceWin+Rect]::new(); $client = [NativeAcceptanceWin+Rect]::new()
             [void][NativeAcceptanceWin]::GetWindowRect($script:handle, [ref]$outer)
             [void][NativeAcceptanceWin]::GetClientRect($script:handle, [ref]$client)
-            [void][NativeAcceptanceWin]::SetWindowPos($script:handle, [IntPtr]::Zero, 20, 20,
+            $screen = [Windows.Forms.SystemInformation]::VirtualScreen
+            [void][NativeAcceptanceWin]::SetWindowPos($script:handle, [IntPtr]::Zero, $screen.Left, $screen.Top,
                 [int]$Request.width + $outer.Right - $outer.Left - $client.Right,
                 [int]$Request.height + $outer.Bottom - $outer.Top - $client.Bottom, 0x0014)
             Start-Sleep -Milliseconds 300
             [void][NativeAcceptanceWin]::GetClientRect($script:handle, [ref]$client)
             if ($client.Right -ne [int]$Request.width -or $client.Bottom -ne [int]$Request.height) { throw 'Native client size differs from requested pixel dimensions.' }
+            $origin = [NativeAcceptanceWin+Point]::new()
+            [void][NativeAcceptanceWin]::ClientToScreen($script:handle, [ref]$origin)
+            $clientBounds = [Drawing.Rectangle]::new($origin.X, $origin.Y, $client.Right, $client.Bottom)
+            if (-not $screen.Contains($clientBounds)) { throw 'The actual display cannot contain the complete requested native client area.' }
             return $true
         }
         'close' { return $script:targetProcess.CloseMainWindow() }

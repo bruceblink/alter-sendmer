@@ -95,7 +95,7 @@ def main() -> int:
             else:
                 raise RuntimeError("The real native settings did not persist the reference's three switch states")
             process_record["preferences_set_through_native_ui"] = expected_preferences
-            for width, height in ((1024, 720), (760, 560)):
+            for width, height in ((1024, 720), (760, 560), (1440, 1024)):
                 driver.request({"pid": app.pid, "op": "resize", "width": width, "height": height})
                 for view, label_key, identifier in (
                     ("workspace", ("workspace", "title"), "nav-workspace"),

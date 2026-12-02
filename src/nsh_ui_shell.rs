@@ -18,7 +18,7 @@ pub(super) fn header(
         .px(move || px((viewport.get() * 0.04).clamp(20.0, 64.0)))
         .border_b_1()
         .border_color(BORDER)
-        .bg(BACKGROUND.opacity(0.78))
+        .bg(move || BACKGROUND.opacity(if dark() { 0.78 } else { 0.80 }))
         .backdrop_blur(px(20.0))
         .child(
             button()
@@ -39,7 +39,9 @@ pub(super) fn header(
                         .rounded(px(11.2))
                         .child(
                             text("A")
+                                .font_family(MONO_FONT)
                                 .text_size(px(16.0))
+                                .line_height(px(16.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(ACCENT),
                         ),
@@ -50,6 +52,7 @@ pub(super) fn header(
                             text("AlterSendmer")
                                 .text_size(px(15.2))
                                 .line_height(px(22.8))
+                                .letter_spacing(px(-0.228))
                                 .font_weight(FontWeight::BOLD),
                         )
                         .child(
@@ -82,7 +85,7 @@ pub(super) fn header(
                         .child(
                             text("AS")
                                 .text_size(px(10.88))
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight(750))
                                 .text_color(ACCENT_FOREGROUND),
                         ),
                 ),
@@ -172,12 +175,14 @@ pub(super) fn sidebar(
         .child(
             view()
                 .min_w(px(0.0))
+                .style_when(move || viewport.get() <= 900.0, |s| s.flex_auto())
                 .child(when(
                     move || viewport.get() > 900.0,
                     move || eyebrow(snapshot, "workspace.navGroup", false),
                 ))
                 .child(
                     view()
+                        .min_w(px(0.0))
                         .gap(px(4.0))
                         .style_with(move |s| {
                             if viewport.get() <= 900.0 {
@@ -209,12 +214,14 @@ pub(super) fn sidebar(
         .child(
             view()
                 .min_w(px(0.0))
+                .style_when(move || viewport.get() <= 900.0, |s| s.flex_shrink(1.0))
                 .child(when(
                     move || viewport.get() > 900.0,
                     move || eyebrow(snapshot, "workspace.configGroup", false),
                 ))
                 .child(
                     view()
+                        .min_w(px(0.0))
                         .style_when(move || viewport.get() > 900.0, |s| s.mt(px(13.6)))
                         .child(nav_button(
                             snapshot,
@@ -245,31 +252,49 @@ fn nav_button(
         .selected_style(|s| s.bg(SELECTED))
         .on_press(move || navigate(screen, target, workspace_scroll))
         .flex_row()
+        .min_w(px(0.0))
+        .flex_shrink(1.0)
         .items_center()
         .justify_start()
         .gap(px(11.2))
         .min_h(move || px(if viewport.get() <= 900.0 { 40.0 } else { 44.0 }))
         .px(px(12.0))
         .rounded(px(10.4))
-        .border_l(px(2.0))
-        .border_l_color(move || {
+        .style_with(move |s| {
             if screen.get() == target {
-                ACCENT
+                s.shadow([BoxShadow {
+                    offset_x: px(2.0),
+                    offset_y: px(0.0),
+                    blur: px(0.0),
+                    spread: px(0.0),
+                    color: color(ACCENT).into(),
+                    inset: true,
+                }])
             } else {
-                AdaptiveColor::TRANSPARENT
+                s
             }
         })
         .hover(|s| s.bg(SELECTED))
-        .focus_visible(|s| s.border_color(ACCENT).bg(SELECTED))
+        .focus_visible(|s| {
+            s.outline(px(2.0))
+                .outline_color(ACCENT)
+                .outline_offset(px(3.0))
+                .bg(SELECTED)
+        })
         .child(
             text(symbol)
                 .w(px(20.0))
+                .flex_shrink_0()
+                .text_center()
                 .text_size(px(16.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(ACCENT),
         )
         .child(
             text(move || tr(snapshot, key))
+                .min_w(px(0.0))
+                .flex_shrink(1.0)
+                .number_of_lines(1)
                 .text_size(px(16.0))
                 .line_height(px(24.0))
                 .text_color(move || {
@@ -310,7 +335,7 @@ fn trust_note(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
         .rounded(px(11.2))
         .border_1()
         .border_color(BORDER)
-        .bg(INPUT.opacity(0.46))
+        .bg(AdaptiveColor::rgb(0x182230, 0x182230).opacity(0.46))
         .child(
             view()
                 .size(px(16.0))
@@ -322,7 +347,9 @@ fn trust_note(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
                 .justify_center()
                 .child(
                     text("i")
+                        .font_family("monospace")
                         .text_size(px(10.24))
+                        .line_height(px(10.24))
                         .font_weight(FontWeight::BOLD)
                         .text_color(MUTED),
                 ),

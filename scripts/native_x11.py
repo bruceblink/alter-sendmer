@@ -53,6 +53,7 @@ def client_geometry(window: str) -> dict:
             "screen_x": x.value, "screen_y": y.value, "border_width": attributes.border_width,
             "depth": attributes.depth, "source": "XGetWindowAttributes + XTranslateCoordinates",
             "display_dpi": {"x": dpi_x, "y": dpi_y},
+            "display_size": {"width": x11.XDisplayWidth(display, screen), "height": x11.XDisplayHeight(display, screen)},
         }
     finally:
         x11.XCloseDisplay(display)

@@ -59,7 +59,56 @@ pub(super) fn section_title(snapshot: Signal<NshSnapshot>, key: &'static str) ->
     text(move || tr(snapshot, key))
         .text_size(px(16.32))
         .line_height(px(24.48))
+        .letter_spacing(px(-0.2448))
         .font_weight(FontWeight::BOLD)
+}
+
+pub(super) fn workspace_background() -> nsh_core::element::Style {
+    use nsh_core::{Color, Gradient, GradientKind, GradientSize, PropertyValue, StyleKey};
+
+    let tint = if dark() {
+        Color::rgba(30, 78, 69, 61)
+    } else {
+        Color::rgba(86, 191, 153, 41)
+    };
+    let gradient = Gradient {
+        kind: GradientKind::Radial {
+            circle: true,
+            size: GradientSize::FarthestCorner,
+            x: percentage(0.9),
+            y: percentage(-0.1),
+        },
+        stops: vec![
+            ColorStop {
+                color: tint,
+                position: Some(px(0.0).into()),
+            },
+            ColorStop {
+                color: Color::TRANSPARENT,
+                position: Some(px(608.0).into()),
+            },
+        ],
+        repeating: false,
+    };
+    nsh_core::element::Style::default().with(
+        StyleKey::BackgroundImage,
+        PropertyValue::Gradients(vec![gradient].into()),
+    )
+}
+
+pub(super) fn panel_shadow() -> BoxShadow {
+    BoxShadow {
+        offset_x: px(0.0),
+        offset_y: px(24.0),
+        blur: px(64.0),
+        spread: px(0.0),
+        color: if dark() {
+            rgba(0x00000038).into()
+        } else {
+            rgba(0x1e50411f).into()
+        },
+        inset: false,
+    }
 }
 
 pub(super) fn card() -> View {
@@ -87,7 +136,7 @@ pub(super) fn eyebrow(
     text(move || tr(snapshot, key))
         .text_size(px(10.72))
         .line_height(px(12.864))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight(750))
         .letter_spacing(px(1.5))
         .text_color(if accent { ACCENT } else { QUIET })
 }
@@ -147,7 +196,7 @@ pub(super) fn page_heading(
             text(move || tr(snapshot, title))
                 .test_id("page-title")
                 .mt(px(12.8))
-                .max_w(move || px(heading_size(viewport.get()) * 6.67))
+                .max_w(move || heading_width(viewport.get()))
                 .text_size(move || px(heading_size(viewport.get())))
                 .line_height(move || px(heading_size(viewport.get()) * 0.98))
                 .letter_spacing(move || px(heading_size(viewport.get()) * -0.055))
@@ -165,6 +214,12 @@ pub(super) fn page_heading(
 
 fn heading_size(width: f32) -> f32 {
     (23.2 + 0.024 * width).clamp(35.2, 58.4)
+}
+
+fn heading_width(width: f32) -> Points {
+    let size = heading_size(width) * font_scale();
+    let font = format!("700 {size}px {UI_FONT}");
+    px(measure_text(&font, "0").0 * 12.0)
 }
 
 pub(super) fn panel_heading(
@@ -185,7 +240,7 @@ pub(super) fn panel_heading(
                 .justify_center()
                 .rounded(px(12.0))
                 .border_1()
-                .border_color(ACCENT.opacity(0.55))
+                .border_color(DECORATIVE_ACCENT.opacity(0.55))
                 .child(text(symbol).text_size(px(19.2)).text_color(ACCENT)),
         )
         .child(
@@ -196,6 +251,7 @@ pub(super) fn panel_heading(
                     text(move || tr(snapshot, title))
                         .text_size(px(20.8))
                         .line_height(px(31.2))
+                        .letter_spacing(px(-0.312))
                         .font_weight(FontWeight::BOLD),
                 )
                 .child(

@@ -18,8 +18,11 @@ const SOFT: AdaptiveColor = AdaptiveColor::rgb(0xdce9e3, 0x202d3c);
 const ACCENT: AdaptiveColor = AdaptiveColor::rgb(0x087b56, 0x83e2bf);
 const ACCENT_STRONG: AdaptiveColor = AdaptiveColor::rgb(0x119968, 0x37c893);
 const ACCENT_FOREGROUND: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x06231b);
+const DECORATIVE_ACCENT: AdaptiveColor = AdaptiveColor::rgb(0x83e2bf, 0x83e2bf);
 const SELECTED: AdaptiveColor = INPUT;
 const ERROR: AdaptiveColor = AdaptiveColor::rgb(0xb42318, 0xf08e8e);
+const UI_FONT: &str = r#"Inter, "SF Pro Display", "PingFang SC", "Noto Sans CJK SC", sans-serif"#;
+const MONO_FONT: &str = r#""IBM Plex Mono", monospace"#;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
@@ -72,6 +75,8 @@ pub fn AlterSendmerShell() -> impl IntoElement {
         .flex_1()
         .min_h(px(0.0))
         .bg(BACKGROUND)
+        .inline_style(workspace_background)
+        .font_family(UI_FONT)
         .text_size(px(16.0))
         .line_height(LineHeight::Multiple(1.5))
         .text_color(FOREGROUND)

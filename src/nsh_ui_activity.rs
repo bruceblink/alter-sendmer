@@ -37,6 +37,7 @@ pub(super) fn activity(
         .child(
             view()
                 .test_id("history-table")
+                .pr(px(15.0))
                 .border_t_1()
                 .border_b_1()
                 .border_color(BORDER)
@@ -270,7 +271,9 @@ fn history_record(
                     .basis(px(0.0))
                     .flex_grow(0.8)
                     .min_w(px(0.0))
-                    .text_color(ACCENT),
+                    .text_size(px(10.72))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(move || row.with(|r| history_status_color(&r.entry.outcome_code))),
             )
             .child(
                 text(move || row.with(|r| r.entry.timestamp.clone()))
@@ -282,6 +285,14 @@ fn history_record(
             )
             .child(text("→").w(px(32.0))),
     )
+}
+
+fn history_status_color(outcome: &str) -> AdaptiveColor {
+    match outcome {
+        "completed" => ACCENT,
+        "cancelled" | "stopped" | "failed" | "expired" => ERROR,
+        _ => MUTED,
+    }
 }
 
 fn selected_entry(
@@ -326,6 +337,7 @@ fn history_detail(
                     })
                     .mt(px(5.6))
                     .text_size(px(17.6))
+                    .letter_spacing(px(-0.264))
                     .font_weight(FontWeight::BOLD),
                 )
                 .child(

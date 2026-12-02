@@ -106,6 +106,20 @@ mod tests {
     }
 
     #[test]
+    fn import_limit_counts_utf8_bytes_instead_of_characters() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("unicode.sendme.ticket");
+        let boundary = format!("{}a", "界".repeat(MAX_TICKET_LEN / 3));
+        assert_eq!(boundary.len(), MAX_TICKET_LEN);
+        assert!(boundary.chars().count() < MAX_TICKET_LEN);
+        fs::write(&path, &boundary).unwrap();
+        assert_eq!(read_ticket_file(&path).unwrap(), boundary);
+
+        fs::write(&path, format!("{boundary}b")).unwrap();
+        assert_eq!(read_ticket_file(&path), Err(TicketFileError::TooLong));
+    }
+
+    #[test]
     fn import_rejects_oversize_invalid_utf8_and_non_files() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("shared.sendme.ticket");

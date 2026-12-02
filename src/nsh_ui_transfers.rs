@@ -120,6 +120,7 @@ fn transfer_row(
                         .child(
                             text(move || transfer.with(|t| format!("{}%", t.percentage.min(100))))
                                 .test_id("active-transfer-progress")
+                                .font_family(MONO_FONT)
                                 .text_size(px(12.48))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(ACCENT),
@@ -179,7 +180,7 @@ fn transfer_icon(transfer: ReadSignal<NshTransferSnapshot>) -> impl IntoElement 
         .items_center()
         .justify_center()
         .rounded(px(11.2))
-        .bg(ACCENT.opacity(0.14))
+        .bg(DECORATIVE_ACCENT.opacity(0.14))
         .child(
             text(move || {
                 transfer.with(|t| {
@@ -353,7 +354,7 @@ pub(super) fn recent_history(
                                     .size(px(32.0))
                                     .flex_shrink_0()
                                     .rounded(px(8.8))
-                                    .bg(ACCENT.opacity(0.14))
+                                    .bg(DECORATIVE_ACCENT.opacity(0.14))
                                     .items_center()
                                     .justify_center()
                                     .child(text("✓").text_size(px(12.0)).text_color(ACCENT)),

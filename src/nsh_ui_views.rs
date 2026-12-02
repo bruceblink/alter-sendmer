@@ -64,20 +64,13 @@ fn send_panel(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
         .gap_0()
         .min_h(px(245.0))
         .flex_auto()
-        .border_color(ACCENT.opacity(0.4))
+        .border_color(DECORATIVE_ACCENT.opacity(0.4))
         .bg(AdaptiveColor::TRANSPARENT)
         .bg_linear(deg(145.0))
         .gradient_from(AdaptiveColor::new(rgba(0x1d453c94), rgba(0x1d453c94)))
         .gradient_to(CARD)
         .gradient_to_position(percentage(0.65))
-        .shadow([BoxShadow {
-            offset_x: px(0.0),
-            offset_y: px(24.0),
-            blur: px(64.0),
-            spread: px(0.0),
-            color: rgba(0x00000038).into(),
-            inset: false,
-        }])
+        .style_with(|s| s.shadow([panel_shadow()]))
         .child(panel_heading(
             snapshot,
             "↑",
@@ -302,14 +295,7 @@ fn receive_panel(ticket: Signal<InputDraft>, snapshot: Signal<NshSnapshot>) -> i
         .gap_0()
         .min_h(px(245.0))
         .flex_auto()
-        .shadow([BoxShadow {
-            offset_x: px(0.0),
-            offset_y: px(24.0),
-            blur: px(64.0),
-            spread: px(0.0),
-            color: rgba(0x00000038).into(),
-            inset: false,
-        }])
+        .style_with(|s| s.shadow([panel_shadow()]))
         .child(panel_heading(
             snapshot,
             "↓",

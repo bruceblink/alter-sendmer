@@ -11,7 +11,7 @@ import time
 import gi
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi, GLib  # noqa: E402
+from gi.repository import Atspi, Gio, GLib  # noqa: E402
 
 from native_x11 import client_geometry
 
@@ -22,6 +22,8 @@ def run(*args: str, timeout: float = 8, check: bool = True) -> str:
 
 class LinuxDriver:
     def __init__(self, output: Path):
+        if os.environ.get("ALTER_SENDMER_NATIVE_PRIVATE_SESSION") != "1":
+            raise RuntimeError("Linux native automation requires test-desktop-native-linux.sh and its private D-Bus/XDG session")
         self.output = output
         self.clipboard: subprocess.Popen | None = None
         self.windows: dict[int, str] = {}
@@ -32,13 +34,40 @@ class LinuxDriver:
             self.wm_log.close()
             raise RuntimeError("The private native acceptance window manager did not start")
         try:
+            self.a11y_bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            self.a11y_previous = self.a11y_status()
+            self.set_a11y_status(True)
+            if self.a11y_status() is not True:
+                raise RuntimeError("The private AT-SPI bus did not enable accessibility")
             Atspi.init()
             Atspi.set_timeout(1500, 1500)
         except BaseException:
-            self.wm.terminate()
-            self.wm.wait(timeout=3)
-            self.wm_log.close()
+            try:
+                if hasattr(self, "a11y_previous"):
+                    self.set_a11y_status(self.a11y_previous)
+            finally:
+                self.wm.terminate()
+                try:
+                    self.wm.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.wm.kill()
+                    self.wm.wait(timeout=3)
+                self.wm_log.close()
             raise
+
+    def a11y_status(self) -> bool:
+        return self.a11y_bus.call_sync(
+            "org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Get",
+            GLib.Variant("(ss)", ("org.a11y.Status", "IsEnabled")), None,
+            Gio.DBusCallFlags.NONE, 5000, None,
+        ).unpack()[0]
+
+    def set_a11y_status(self, enabled: bool) -> None:
+        self.a11y_bus.call_sync(
+            "org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Set",
+            GLib.Variant("(ssv)", ("org.a11y.Status", "IsEnabled", GLib.Variant("b", enabled))), None,
+            Gio.DBusCallFlags.NONE, 5000, None,
+        )
 
     @staticmethod
     def pump() -> None:
@@ -294,10 +323,13 @@ class LinuxDriver:
             return {"client": geometry, "crop_origin": {"x": 0, "y": 0}, "dpi": round(geometry["display_dpi"]["x"]), "scale": os.environ.get("GPUI_X11_SCALE_FACTOR"), "method": "X11 client drawable / ImageMagick import"}
         elif op == "resize":
             run("xdotool", "windowsize", self.window(pid), str(request["width"]), str(request["height"]))
+            run("xdotool", "windowmove", self.window(pid), "0", "0")
             time.sleep(0.25)
             geometry = client_geometry(self.window(pid))
             if (geometry["width"], geometry["height"]) != (request["width"], request["height"]):
                 raise RuntimeError("The native client size does not match the requested dimensions")
+            if geometry["screen_x"] < 0 or geometry["screen_y"] < 0 or geometry["screen_x"] + geometry["width"] > geometry["display_size"]["width"] or geometry["screen_y"] + geometry["height"] > geometry["display_size"]["height"]:
+                raise RuntimeError("The actual display cannot contain the complete requested native client area")
         elif op == "close":
             # Alt+F4 requests WM_DELETE_WINDOW through the real window manager.
             self.activate_window(pid)
@@ -312,10 +344,22 @@ class LinuxDriver:
         return True
 
     def close(self) -> None:
+        errors = []
         if self.clipboard is not None and self.clipboard.poll() is None:
             self.clipboard.terminate()
-            self.clipboard.wait(timeout=3)
-        Atspi.exit()
+            try:
+                self.clipboard.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.clipboard.kill()
+                self.clipboard.wait(timeout=3)
+                errors.append("Clipboard process needed forced termination")
+        try:
+            Atspi.exit()
+            self.set_a11y_status(self.a11y_previous)
+            if self.a11y_status() != self.a11y_previous:
+                errors.append("The private accessibility setting was not restored")
+        except Exception as error:
+            errors.append(str(error))
         if self.wm.poll() is None:
             self.wm.terminate()
             try:
@@ -323,4 +367,7 @@ class LinuxDriver:
             except subprocess.TimeoutExpired:
                 self.wm.kill()
                 self.wm.wait(timeout=3)
+                errors.append("Private window manager needed forced termination")
         self.wm_log.close()
+        if errors:
+            raise RuntimeError("; ".join(errors))

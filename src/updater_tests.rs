@@ -139,6 +139,8 @@ impl Drop for HttpFixture {
 }
 
 fn serve_request(mut stream: TcpStream, responses: &Mutex<HashMap<String, Response>>) {
+    // Accepted sockets can inherit the listener's nonblocking mode on Windows.
+    stream.set_nonblocking(false).unwrap();
     stream.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
     stream.set_write_timeout(Some(TEST_TIMEOUT)).unwrap();
     let mut request = Vec::new();
