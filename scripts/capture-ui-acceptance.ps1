@@ -138,7 +138,7 @@ function Localized([string]$Key) {
     throw "Missing UI label: $Key"
 }
 
-function Find-NamedControl([string]$Key, [string]$Id = '') {
+function Find-VisibleElement([string]$Name, [string]$Id = '', [bool]$AllowText = $false) {
     $tree = Get-WindowRoot
     if ($Id) {
         $byId = New-Object System.Windows.Automation.PropertyCondition(
@@ -146,16 +146,37 @@ function Find-NamedControl([string]$Key, [string]$Id = '') {
         $control = $tree.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $byId)
         if ($null -ne $control) { return $control }
     }
-    $name = Localized $Key
     $byName = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
     $matches = $tree.FindAll([System.Windows.Automation.TreeScope]::Descendants, $byName)
     foreach ($control in $matches) {
-        if ($control.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text) {
+        if ($AllowText -or $control.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text) {
             return $control
         }
     }
-    throw "No semantic control named '$name'. Check -LocaleCode and the NSH build."
+    return $null
+}
+
+function Find-NamedElement([string]$Name, [string]$Id = '', [bool]$AllowText = $false) {
+    $control = Find-VisibleElement $Name $Id $AllowText
+    if ($null -ne $control) { return $control }
+    # NSH only publishes painted controls to UIA. Search the scrollable main area
+    # from its top when a semantic target is completely outside the viewport.
+    for ($attempt = 0; $attempt -lt 40; $attempt++) {
+        $bounds = (Get-WindowRoot).Current.BoundingRectangle
+        $delta = if ($attempt -eq 0) { 12000 } else { -240 }
+        [AlterSendmeUiCaptureNative]::ScrollWindow($window,
+            [int]($bounds.Left + $bounds.Width * 0.75),
+            [int]($bounds.Top + $bounds.Height * 0.5), $delta)
+        Start-Sleep -Milliseconds 150
+        $control = Find-VisibleElement $Name $Id $AllowText
+        if ($null -ne $control) { return $control }
+    }
+    throw "No semantic element named '$Name' after bounded viewport search. Check -LocaleCode and the NSH build."
+}
+
+function Find-NamedControl([string]$Key, [string]$Id = '') {
+    return Find-NamedElement (Localized $Key) $Id
 }
 
 function Bring-IntoView($Control) {
@@ -350,11 +371,7 @@ try {
             throw 'Oversized paste changed the previously accepted input.'
         }
         $expectedError = (Localized 'receiver.ticketTooLong').Replace('{{max}}', '16384')
-        $errorCondition = New-Object System.Windows.Automation.PropertyCondition(
-            [System.Windows.Automation.AutomationElement]::NameProperty, $expectedError)
-        $errorControl = (Get-WindowRoot).FindFirst(
-            [System.Windows.Automation.TreeScope]::Descendants, $errorCondition)
-        if ($null -eq $errorControl) { throw 'Oversized paste did not show the localized length error.' }
+        $errorControl = Find-NamedElement $expectedError '' $true
         Bring-IntoView $errorControl
         Save-WindowScreenshot 'nsh-ticket-limit.png'
         $ticket = Find-NamedControl 'receiver.ticketLabel'
