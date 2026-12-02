@@ -158,12 +158,7 @@ pub(super) fn status_dot() -> View {
                 .rounded_full()
                 .bg(AdaptiveColor::rgb(0x37c893, 0x37c893).opacity(0.12)),
         )
-        .child(
-            view()
-                .size(px(7.2))
-                .rounded_full()
-                .bg(ACCENT_STRONG),
-        )
+        .child(view().size(px(7.2)).rounded_full().bg(ACCENT_STRONG))
 }
 
 pub(super) fn transport_badge(
