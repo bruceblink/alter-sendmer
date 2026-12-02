@@ -81,7 +81,7 @@ macOS 当前只有单独窗口截图脚本，没有上述十二项功能 runner�
 - N08 必须分别记录 `up_to_date`、`available` 或 `error`。请求失败后控件恢复可以证明错误处理路径，但不能称为成功联网检查。`checking_disabled_observed=false` 必须原样保留。
 - fixture 的 expected inventory 在传输前冻结。验收比较完整输出与该清单，并核对源未变化、没有源/目标别名。实际 SHA 结果需要随报告保留，不能只写“文件相同”。
 - N10～N12 在 N05 后、N06 前执行，具体顺序以 runner 的 `planned_cases` 为准。
-- Linux 当前锁定依赖没有给输入框提供 AT-SPI TextRun。非空内容通过真实聚焦、全选、复制读取，并恢复原剪贴板。空输入不能由剪贴板未变化推定。N11/N12 使用独立的可逆键盘探针：先检查旧状态确已清除，再在末尾粘贴唯一标记、复制并确认应用取得剪贴板所有权、推导原始内容、Undo 并恢复剪贴板。该探针会触发真实编辑事件，报告必须注明；不能把它当作只读接口或输入法验收。
+- Linux 当前锁定依赖没有给输入框提供 AT-SPI TextRun。非空内容通过真实聚焦、全选、复制读取，并恢复原剪贴板。空输入不能由剪贴板未变化推定。Linux 的 N11/N12 使用独立的可逆键盘探针：先检查旧状态确已清除，再在末尾粘贴唯一标记、复制并确认应用取得剪贴板所有权、推导原始内容、Undo 并恢复剪贴板。该探针会触发真实编辑事件，报告必须注明；不能把它当作只读接口或输入法验收。Windows 通过 UI Automation ValuePattern/TextPattern 只读检查空值。该检查不执行编辑、Undo 或剪贴板复制恢复。对应字段为 `null`，未执行操作列入 `not_exercised`。
 - 只有十二项完整执行、没有 `blocked/failed`、无异常中断、进程退出与清理合格，runner 总体才可为 `passed`。该结果仍不覆盖第 4 节明确列出的未执行项。
 
 ## 4. 现有桌面功能覆盖矩阵
@@ -145,6 +145,8 @@ macOS 当前只有单独窗口截图脚本，没有上述十二项功能 runner�
 | --- | --- | --- |
 | `1e3697586c6bba2af21ed99f1f270eace0ad0465` / [46982154421](https://github.com/bruceblink/alter-sendmer/actions/runs/46982154421) | 三平台 size、fmt、check 和 strict Clippy 通过 | 760 px 长译文导航越界；Windows 更新签名测试的 HTTP fixture 提前断连。后续原生步骤因测试失败未执行 |
 | `11aebd9dbf5bd0889dcd6559fe7a5510410a50fa` / [46984351355](https://github.com/bruceblink/alter-sendmer/actions/runs/46984351355) | 三平台 size、fmt、check、strict Clippy、102 项测试和真实程序 build 均通过；Windows/Linux 基础原生截图通过 | Linux 设置状态及主题选项读取失败，诊断内容断言失败，完整流程被阻塞，18 页对照捕获未完成；Windows 完整流程与对照捕获在实际屏幕范围检查处失败；macOS 截图 helper 编译失败 |
+| `ce1ffd15fb0a3b2415fd073561f121cc2610e85a` / [46990023104](https://github.com/bruceblink/alter-sendmer/actions/runs/46990023104) | 格式检查定位到圆形状态指示器的一行排版 | fmt 失败；后续检查未执行。`9339ee2` 只修正该 rustfmt 排版 |
+| `9339ee2c3dd9025f8ef97b454d87abb0ba27833a` / [46990482557](https://github.com/bruceblink/alter-sendmer/actions/runs/46990482557) | 三平台 size、fmt、check、strict Clippy、102 项测试和 build 通过；Windows/Linux 各生成 18 张真实页面图；Linux 完成同平台 18 对无缩放比较 | 两平台 N02 在不可见 Français 选项处失败，依赖用例 blocked；N07 原生选择器识别失败；Linux N08 的 AT-SPI Enabled 位断言失败；Windows N09 关闭超时。Windows 基准原文 hash 因 CRLF 检出失败；macOS helper 首次 inspect 返回 SIGTRAP，未生成截图 |
 
 第二轮 CI 实际 checkout 为 PR merge commit `0b9c1b580b96ae26d780ceb34a2a5291f82b5bf9`。
 GitHub Git 数据确认该提交与候选 `11aebd9` 的 tree 均为
@@ -152,6 +154,15 @@ GitHub Git 数据确认该提交与候选 `11aebd9` 的 tree 均为
 Linux 实际二进制 SHA-256 为 `669de8f4bfe83f1600ac830c3c21be74d0e36f7d125849771e124f2b41fbd35e`。
 该轮 Linux N01、N08、N09 通过；N08 结果为 `up_to_date`，但
 `checking_disabled_observed=false`。其他原生用例不能由此推定通过。
+
+`9339ee2` 一轮实际 checkout 为 `eb3439e1c8b38effcd8f2674b0bee77d075ac83b`。
+GitHub Git 数据确认其 tree 与候选同为 `0f3953e8f826e2eea7c39016c9aa020eb118c793`。
+Linux 功能与 18 页截图使用同一个已剥离调试段的二进制，SHA-256 为
+`ce57204f47d78c50caf5ac0c85d57275a393f26b2b25a2f32a8b63e159683386`；Windows 对应 SHA-256 为
+`89ee0ad560419aebab4af589e3f26989a5280972f6bf5993bdabd87937b9ebfd`。
+Linux N01/N09、Windows N01/N08 通过，其余状态按该轮原始报告保留。
+macOS 的旧 helper 未保留失败 stderr，所以“进程尚未完成应用注册”只是有代码依据的候选原因。
+后续修改允许在 30 秒启动等待内观测未注册状态，并保留 helper 错误详情；尚需新一轮原生执行证明。
 
 这些已完成轮次不替代最终候选表。后续产品或验收脚本修改需要各自的复验记录。
 

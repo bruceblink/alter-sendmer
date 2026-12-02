@@ -15,6 +15,22 @@ import subprocess
 from playwright.sync_api import sync_playwright
 
 
+def rendered_fonts(session):
+    """Read Chromium's resolved font faces without changing DOM, styles or pixels."""
+    document = session.send("DOM.getDocument", {"depth": 1})["root"]["nodeId"]
+    result = {}
+    for selector in (
+        ".view:not([hidden]) h1", ".topbar strong",
+        '[data-view="workspace"] .nav-symbol',
+        '[data-view="activity"] .nav-symbol',
+        "#select-files", "#select-files span",
+    ):
+        node = session.send("DOM.querySelector", {"nodeId": document, "selector": selector})["nodeId"]
+        if node:
+            result[selector] = session.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]
+    return result
+
+
 def capture_reference(output, dimensions, executable=None):
     root = Path(__file__).resolve().parents[1]
     prototype = root / "prototypes/native-transfer-workspace"
@@ -52,6 +68,9 @@ def capture_reference(output, dimensions, executable=None):
                     page.goto((prototype / "index.html").as_uri())
                     page.locator("#workspace-title").wait_for(state="visible")
                     page.evaluate("document.fonts.ready")
+                    session = context.new_cdp_session(page)
+                    session.send("DOM.enable")
+                    session.send("CSS.enable")
                     if theme == "light":
                         page.locator("#theme-toggle").click()
                     for view in ["workspace", "activity", "settings"]:
@@ -84,13 +103,16 @@ def capture_reference(output, dimensions, executable=None):
                             raise RuntimeError("Reference viewport was not captured at the requested size")
                         if errors:
                             raise RuntimeError(f"Prototype console errors: {errors}")
+                        fonts = rendered_fonts(session)
                         metadata["captures"].append({
                             "file": name, "view": view, "theme": theme, "locale": "zh-CN",
                             "state": "original demo content; no production transfer assertion",
                             "measurements": measurements,
+                            "rendered_fonts": fonts,
                             "sha256": hashlib.sha256((output / name).read_bytes()).hexdigest(),
                             "page_errors": list(errors),
                         })
+                    session.detach()
                     context.close()
         finally:
             browser.close()

@@ -17,7 +17,11 @@ import time
 
 
 def run(*command: str, timeout: float = 15) -> str:
-    return subprocess.run(command, text=True, capture_output=True, check=True, timeout=timeout).stdout.strip()
+    result = subprocess.run(command, text=True, capture_output=True, timeout=timeout)
+    if result.returncode:
+        details = (result.stderr or result.stdout).strip()[-4000:]
+        raise RuntimeError(f"{Path(command[0]).name} {command[1:]} exited with {result.returncode}: {details}")
+    return result.stdout.strip()
 
 
 def sha256(path: Path) -> str:
@@ -83,7 +87,8 @@ def main() -> int:
                 if app.poll() is not None:
                     raise RuntimeError(f"Native application exited before its window appeared: {app.returncode}")
                 inspection = json.loads(run(str(helper), "inspect", str(app.pid)))
-                if inspection["windows"]:
+                record["last_inspection"] = inspection
+                if inspection["application_registered"] and inspection["windows"]:
                     window = next((item for item in inspection["windows"] if item["title"] == "AlterSendmer"), inspection["windows"][0])
                     break
                 time.sleep(0.2)

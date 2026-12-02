@@ -50,6 +50,7 @@ def main() -> int:
         driver = LinuxDriver(output)
     else:
         parser.error("Pixel-accurate client capture currently supports Windows and Linux; use the macOS capture script for framed windows")
+    report["driver_semantics"] = driver.evidence_metadata
     app = None
     try:
         for theme in ("dark", "light"):

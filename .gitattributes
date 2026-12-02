@@ -1,0 +1,4 @@
+# Keep the frozen prototype byte-identical on every acceptance runner.
+prototypes/native-transfer-workspace/index.html text eol=lf
+prototypes/native-transfer-workspace/styles.css text eol=lf
+prototypes/native-transfer-workspace/app.js text eol=lf

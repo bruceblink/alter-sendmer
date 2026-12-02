@@ -91,6 +91,7 @@ class Acceptance:
             ],
         }
         self.driver = WindowsDriver(self.output) if sys.platform == "win32" else self.linux_driver()
+        self.report["driver_semantics"] = self.driver.evidence_metadata
 
     def linux_driver(self):
         from native_ui_linux import LinuxDriver
@@ -240,7 +241,7 @@ class Acceptance:
         self.ui(app, "toggle", match=self.match(app, "preferences.receiveCache", "set_recovery"), value=False)
         self.ui(app, "set_text", match=self.match(app, "preferences.uploadRate", "upload-rate", role="Edit"), value="1")
         self.press(app, "preferences.save", "save_preferences", role="Button")
-        wait_for("the native save-settings acknowledgement", lambda: self.find(app, "preferences.saved", "workspace-status", scroll=True))
+        wait_for("the native save-settings acknowledgement", lambda: self.find(app, "preferences.saved", "settings-save-status", scroll=True))
         self.ui(app, "select", match=self.match(app, "theme.label", "theme-select"), value="Light")
         self.ui(app, "select", match=self.match(app, "language.select", "language-select"), value="Français")
         app.locale = "fr"
@@ -442,7 +443,8 @@ class Acceptance:
 
     def diagnostics(self) -> dict:
         app = self.receiver
-        self.navigate(app, "history")
+        self.navigate(app, "settings")
+        self.reveal(app, "diagnostics.action", "diagnostics", "workspace.advancedSettings", "settings-more")
         self.press(app, "diagnostics.action", "diagnostics", role="Button")
         report = wait_for("a real diagnostic report", lambda: self.value(app, "diagnostics.action", "diagnostics-report"))
         if "0.13" not in report or not report.strip():
@@ -474,24 +476,38 @@ class Acceptance:
                         break
             return value["name"] if value else ""
 
+        def enabled_check():
+            control = self.find(app, "update.checkNow", "check_updates", scroll=True, role="Button")
+            return control if control and control.get("enabled") and control.get("action_count", 0) > 0 else None
+
         for attempt in range(2):
-            wait_for("an enabled native update check", lambda: (self.find(app, "update.checkNow", "check_updates", scroll=True) or {}).get("enabled"), timeout=45)
+            before_control = wait_for("an enabled native update check with an available Action", enabled_check, timeout=45)
             previous_status = read_status()
             self.press(app, "update.checkNow", "check_updates", role="Button")
             observed_checking = False
+            checking_control = None
             request_observed = False
             deadline = time.monotonic() + 45
             outcome = None
             while time.monotonic() < deadline:
                 label = read_status()
-                control = self.find(app, "update.checkNow", "check_updates") or {}
+                control = self.find(app, "update.checkNow", "check_updates", role="Button") or {}
+                if label != read_status():
+                    # Do not combine a Checking label from one frame with an
+                    # already re-enabled button from its completed next frame.
+                    time.sleep(0.05)
+                    continue
+                if not control:
+                    time.sleep(0.05)
+                    continue
                 if control and not control["enabled"] or label and label != previous_status:
                     request_observed = True
                 if label == self.text(app, "update.checking"):
                     observed_checking = True
+                    checking_control = control
                     if control.get("enabled"):
                         raise AssertionError("The check-update action remained enabled during its native Checking state")
-                elif request_observed and control.get("enabled"):
+                elif request_observed and control.get("enabled") and control.get("action_count", 0) > 0:
                     if label.startswith(self.text(app, "update.failed")):
                         outcome = "error"
                     elif label == self.text(app, "update.upToDate"):
@@ -503,7 +519,12 @@ class Acceptance:
                 time.sleep(0.1)
             if outcome is None:
                 raise AssertionError("This update request was not confirmed by a new native busy state or changed result, followed by an enabled retry action")
-            results.append({"attempt": attempt + 1, "native_status": label, "outcome": outcome, "request_observed": request_observed, "checking_disabled_observed": observed_checking})
+            results.append({
+                "attempt": attempt + 1, "native_status": label, "outcome": outcome,
+                "request_observed": request_observed, "checking_disabled_observed": observed_checking,
+                "checking_observation": "observed_disabled" if observed_checking else "not_observed",
+                "before_control": before_control, "checking_control": checking_control, "terminal_control": control,
+            })
             if outcome != "error":
                 break
         self.capture(app, "update-check-result")

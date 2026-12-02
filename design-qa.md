@@ -109,6 +109,41 @@ acceptance, and it does not establish any platform's complete functional accepta
 
 ## Reproduction and final evidence
 
+### Full Linux and Windows capture round: `9339ee2`
+
+[CI run 46990482557](https://github.com/bruceblink/alter-sendmer/actions/runs/46990482557)
+produced all 18 native client-area screenshots on each of Linux and Windows. Its actual checkout
+was `eb3439e1c8b38effcd8f2674b0bee77d075ac83b`, whose tree matches candidate `9339ee2`:
+`0f3953e8f826e2eea7c39016c9aa020eb118c793`. Reports preserve the actual checkout SHA.
+
+Linux also captured the original prototype on the same runner and generated all 18 unscaled,
+unmasked comparison sets. Every dark and light pair was opened and reviewed. The receiver
+button now wraps naturally at 760/1024 and remains one line at 1440. The status halo is round;
+the advanced settings remain collapsed. No control clipping or horizontal overflow was found
+in these idle screenshots. Remaining corrections are the duplicate saved-settings feedback,
+its persistence on the activity page, and the redundant activity-page diagnostics card.
+The settings legend also needs the original 2 px horizontal padding.
+
+Measured residual geometry is retained: receiver card top edges are reference/native
+337/338 at 1024, 375/377 at 760, and 378/379 at 1440. Main settings row separators are
+approximately 1 px lower in the native renderer. These are not zero-difference images.
+Multiline text must remain naturally sized across locales.
+
+The Windows automatic source-byte check failed because Git checked the three prototype files
+out with CRLF endings. Each recorded Windows SHA-256 exactly equals the frozen LF file with
+only LF converted to CRLF. The original failed CI report is retained. A separate post-run
+review set verifies this equivalence, both inventories and every screenshot SHA-256, then pairs
+the existing Windows images at their original dimensions. It does not retroactively make the
+CI check pass. `.gitattributes` now requires LF for only these three files; the source hashes
+and raw-byte validation remain unchanged. A clean Windows rerun is required.
+
+Windows review has also identified incorrect fallback glyphs for the diagonal arrow and
+different CJK heading weight. These are actionable visual findings and remain open until
+corrected and recaptured. This round does not pass visual acceptance or native functional
+acceptance. macOS has no screenshots from this round because its inspection helper failed.
+
+### Final candidate
+
 Use `scripts/capture-prototype-reference.py`, `scripts/capture-native-pages.py`, and
 `scripts/compare-ui-screenshots.py`. Linux native execution is wrapped by
 `scripts/test-desktop-native-linux.sh`. Commands and dependencies are documented in `README.md`.

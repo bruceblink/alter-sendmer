@@ -363,6 +363,9 @@ try {
     }
     Resize-Client 1024 720
     Click-Named 'preferences.title' 'nav-settings'
+    if ($null -eq (Find-VisibleElement (Localized 'language.select') 'language-select')) {
+        Click-Named 'workspace.advancedSettings' 'settings-more'
+    }
     Click-Named 'language.select'
     Save-WindowScreenshot 'nsh-language-options.png'
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')

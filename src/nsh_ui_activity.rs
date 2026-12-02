@@ -62,7 +62,6 @@ pub(super) fn activity(
             move || selected_entry(snapshot, selected).is_some(),
             move || history_detail(snapshot, selected),
         ))
-        .child(view().mt(px(40.0)).child(diagnostics(snapshot)))
 }
 
 fn clear_control(snapshot: Signal<NshSnapshot>, confirming: Signal<bool>) -> impl IntoElement {

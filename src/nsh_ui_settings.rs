@@ -36,6 +36,7 @@ pub(super) fn settings(
                 .child(
                     text(move || tr(snapshot, "workspace.preferenceGroup"))
                         .mb(px(16.0))
+                        .px(px(2.0))
                         .text_size(px(13.12))
                         .line_height(px(19.68))
                         .h(move || px(19.68 * font_scale()))
@@ -110,6 +111,7 @@ fn settings_footer(snapshot: Signal<NshSnapshot>, expanded: Signal<bool>) -> imp
                     move || snapshot.with(|s| s.status == tr(snapshot, "preferences.saved")),
                     move || {
                         text(move || tr(snapshot, "preferences.saved"))
+                            .test_id("settings-save-status")
                             .text_size(px(11.52))
                             .text_color(ACCENT)
                     },

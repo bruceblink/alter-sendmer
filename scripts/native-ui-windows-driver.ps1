@@ -27,6 +27,10 @@ public static class NativeAcceptanceWin {
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
     public static void Click(IntPtr h, int x, int y) {
         var p = new Point { X = x, Y = y }; ScreenToClient(h, ref p);
         var l = (IntPtr)((p.X & 65535) | ((p.Y & 65535) << 16));
@@ -83,11 +87,31 @@ if (-not [Environment]::UserInteractive) { throw 'Windows native driver requires
 $originalClipboard = [Windows.Forms.Clipboard]::GetDataObject()
 $script:handle = [IntPtr]::Zero
 $script:targetProcess = $null
+$script:mainWindows = @{}
 $script:originalDisplayMode = [NativeAcceptanceDisplay]::Current()
 $script:displayChanged = $false
 $script:displayEvidence = [ordered]@{
     method = 'EnumDisplaySettings / ChangeDisplaySettings; temporary mode, no registry update'
     original = $script:originalDisplayMode; changes = @(); restored = $null
+}
+
+function Installed-FontEvidence {
+    $collection = [Drawing.Text.InstalledFontCollection]::new()
+    try {
+        $families = @()
+        foreach ($family in $collection.Families) {
+            try {
+                $families += [ordered]@{
+                    family = $family.Name
+                    Regular = $family.IsStyleAvailable([Drawing.FontStyle]::Regular)
+                    Bold = $family.IsStyleAvailable([Drawing.FontStyle]::Bold)
+                    Italic = $family.IsStyleAvailable([Drawing.FontStyle]::Italic)
+                    BoldItalic = $family.IsStyleAvailable([Drawing.FontStyle]::Bold -bor [Drawing.FontStyle]::Italic)
+                }
+            } finally { $family.Dispose() }
+        }
+        return @($families | Sort-Object { $_.family })
+    } finally { $collection.Dispose() }
 }
 
 function Write-DisplayEvidence {
@@ -130,6 +154,25 @@ function Roots {
         [Windows.Automation.AutomationElement]::ProcessIdProperty, $script:targetProcess.Id)
     return [Windows.Automation.AutomationElement]::RootElement.FindAll(
         [Windows.Automation.TreeScope]::Children, $condition)
+}
+
+function Main-Window {
+    $targetPid = $script:targetProcess.Id
+    if ($script:mainWindows.ContainsKey($targetPid)) {
+        $cached = [IntPtr]$script:mainWindows[$targetPid]
+        $ownerPid = [uint32]0
+        [void][NativeAcceptanceWin]::GetWindowThreadProcessId($cached, [ref]$ownerPid)
+        if ([NativeAcceptanceWin]::IsWindow($cached) -and $ownerPid -eq $targetPid) { return $cached }
+        $script:mainWindows.Remove($targetPid)
+    }
+    foreach ($root in (Roots)) {
+        if ($root.Current.Name -eq 'AlterSendmer' -and $root.Current.ControlType -eq [Windows.Automation.ControlType]::Window -and $root.Current.NativeWindowHandle) {
+            $handle = [IntPtr]$root.Current.NativeWindowHandle
+            $script:mainWindows[$targetPid] = $handle
+            return $handle
+        }
+    }
+    throw 'The native PID has no accessible AlterSendmer main window.'
 }
 
 function Elements($Root) {
@@ -233,6 +276,20 @@ function Summary($Control) {
         enabled = $current.IsEnabled; offscreen = $current.IsOffscreen
         focused = $current.HasKeyboardFocus
     }
+    $patterns = [ordered]@{
+        Invoke = [Windows.Automation.InvokePattern]::Pattern
+        SelectionItem = [Windows.Automation.SelectionItemPattern]::Pattern
+        ExpandCollapse = [Windows.Automation.ExpandCollapsePattern]::Pattern
+        Toggle = [Windows.Automation.TogglePattern]::Pattern
+    }
+    $actionPatterns = @()
+    foreach ($name in $patterns.Keys) {
+        $available = $null
+        if ($Control.TryGetCurrentPattern($patterns[$name], [ref]$available)) { $actionPatterns += $name }
+    }
+    $result.raw_enabled = $current.IsEnabled
+    $result.action_count = $actionPatterns.Count
+    $result.action_patterns = $actionPatterns
     $pattern = $null
     if ($Control.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
         $result.checked = $pattern.Current.ToggleState -eq [Windows.Automation.ToggleState]::On
@@ -241,14 +298,34 @@ function Summary($Control) {
 }
 
 function Set-Text($Control, [string]$Value) {
-    $Control.SetFocus()
-    $pattern = $null
-    if ($Control.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -and -not $pattern.Current.IsReadOnly) {
-        $pattern.SetValue($Value)
-    } else {
-        # Clipboard paste exercises the platform input path; no JS or host action injection.
-        [Windows.Forms.Clipboard]::SetText($Value)
-        [Windows.Forms.SendKeys]::SendWait('^a^v')
+    $clipboardBefore = [Windows.Forms.Clipboard]::GetDataObject()
+    try {
+        $native = [IntPtr]$Control.Current.NativeWindowHandle
+        $owner = if ($native -ne [IntPtr]::Zero) { [NativeAcceptanceWin]::GetAncestor($native, 2) } else { $script:handle }
+        [void][NativeAcceptanceWin]::SetForegroundWindow($owner)
+        $Control.SetFocus()
+        $deadline = [DateTime]::UtcNow.AddSeconds(2)
+        while (-not $Control.Current.HasKeyboardFocus -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 30 }
+        if (-not $Control.Current.HasKeyboardFocus) { throw 'The real native input did not acquire keyboard focus.' }
+        # NSH's UIA string ValuePattern can expose a setter without delivering
+        # an input event. Use the same keyboard path as a desktop user.
+        if ($Value.Length) {
+            [Windows.Forms.Clipboard]::SetText($Value)
+            [Windows.Forms.SendKeys]::SendWait('^a^v')
+        } else {
+            [Windows.Forms.SendKeys]::SendWait('^a{BACKSPACE}')
+        }
+        # Keep the paste source until the input has consumed it. A rejected
+        # boundary edit may retain its previous value; the caller must verify
+        # the real error/result, so sending these keys never certifies success.
+        $deadline = [DateTime]::UtcNow.AddSeconds(2)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if ([string](Read-Value $Control) -ceq $Value) { break }
+            Start-Sleep -Milliseconds 40
+        }
+    } finally {
+        if ($null -eq $clipboardBefore) { [Windows.Forms.Clipboard]::Clear() }
+        else { [Windows.Forms.Clipboard]::SetDataObject($clipboardBefore, $true) }
     }
 }
 
@@ -341,8 +418,7 @@ function Dispatch($Request) {
     if ($Request.op -eq 'clipboard_write') { [Windows.Forms.Clipboard]::SetText([string]$Request.value); return $true }
     $script:targetProcess = Get-Process -Id ([int]$Request.pid)
     $script:targetProcess.Refresh()
-    $script:handle = $script:targetProcess.MainWindowHandle
-    if ($script:handle -eq [IntPtr]::Zero) { throw 'The native process has no main window.' }
+    $script:handle = Main-Window
     switch ($Request.op) {
         'tree' {
             $items = @()
@@ -365,7 +441,7 @@ function Dispatch($Request) {
             $value = [string](Read-Value $control)
             $primary = Required-Control $Request.disabled_match
             if ($value.Length -eq 0 -and $primary.Current.IsEnabled) { throw 'The empty native receive input has an enabled receive action.' }
-            return @{ empty = $value.Length -eq 0; original_utf8_bytes = [Text.Encoding]::UTF8.GetByteCount($value); mechanism = 'Native UI Automation ValuePattern / TextPattern'; real_edit_performed = $false; undo_restored = $true; clipboard_restored = $true }
+            return @{ empty = $value.Length -eq 0; original_utf8_bytes = [Text.Encoding]::UTF8.GetByteCount($value); mechanism = 'Native UI Automation ValuePattern / TextPattern'; real_edit_performed = $false; undo_restored = $null; clipboard_restored = $null; not_exercised = @('input_undo', 'clipboard_copy_restore') }
         }
         'set_text' { Set-Text (Required-Control $Request.match) ([string]$Request.value); return $true }
         'keys' {
@@ -376,8 +452,25 @@ function Dispatch($Request) {
         'select' {
             $Request.match | Add-Member -NotePropertyName control -NotePropertyValue choice -Force
             Activate (Required-Control $Request.match)
-            Start-Sleep -Milliseconds 120
-            $option = Required-Control ([pscustomobject]@{ name = [string]$Request.value; control = 'option' }) $false
+            if ($Request.match.id -eq 'language-select') {
+                $search = $null
+                $deadline = [DateTime]::UtcNow.AddSeconds(5)
+                while ([DateTime]::UtcNow -lt $deadline) {
+                    $search = Find-Control ([pscustomobject]@{ id = 'language-search'; role = 'Edit' }) $false
+                    if ($null -ne $search) { break }
+                    Start-Sleep -Milliseconds 50
+                }
+                if ($null -eq $search) { throw 'The native language popup did not expose its search input.' }
+                Set-Text $search ([string]$Request.value)
+            }
+            $option = $null
+            $deadline = [DateTime]::UtcNow.AddSeconds(5)
+            while ([DateTime]::UtcNow -lt $deadline) {
+                $option = Find-Control ([pscustomobject]@{ name = [string]$Request.value; control = 'option' }) $false
+                if ($null -ne $option) { break }
+                Start-Sleep -Milliseconds 50
+            }
+            if ($null -eq $option) { throw "The native popup did not expose the requested visible option: $($Request.value)" }
             Activate $option; return $true
         }
         'toggle' {
@@ -418,13 +511,14 @@ function Dispatch($Request) {
             if (-not $screen.Contains($clientBounds)) { throw 'The actual display cannot contain the complete requested native client area.' }
             return $true
         }
-        'close' { return $script:targetProcess.CloseMainWindow() }
+        'close' { return [NativeAcceptanceWin]::PostMessage($script:handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
         'scroll_top' { Scroll-Main 12000; Start-Sleep -Milliseconds 200; return $true }
         default { throw "Unsupported native operation: $($Request.op)" }
     }
 }
 
 try {
+    $script:displayEvidence.installed_font_families = @(Installed-FontEvidence)
     Write-DisplayEvidence
     while ($null -ne ($line = [Console]::ReadLine())) {
         try {

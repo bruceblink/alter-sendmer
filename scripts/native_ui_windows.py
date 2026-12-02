@@ -8,6 +8,12 @@ import threading
 
 
 class WindowsDriver:
+    evidence_metadata = {
+        "accessibility": "Windows UI Automation; real native window and modal handles",
+        "input": "Focused native keyboard edits with clipboard restoration; case assertions verify actual text and persistence",
+        "empty_edit": "Read-only ValuePattern/TextPattern inspection; input Undo and clipboard-copy restoration are not exercised by this inspection",
+    }
+
     def __init__(self, output: Path):
         self.log = (output / "windows-driver.log").open("wb")
         self.process = subprocess.Popen(

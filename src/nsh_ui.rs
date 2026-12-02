@@ -151,30 +151,43 @@ pub fn AlterSendmerShell() -> impl IntoElement {
 }
 
 fn feedback(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
-    view()
-        .gap_2()
-        .mt(px(20.0))
-        .child(
-            text(move || snapshot.with(|state| state.status.clone()))
-                .test_id("workspace-status")
-                .text_size(px(12.0))
-                .text_color(MUTED),
-        )
-        .child(when(
-            move || snapshot.with(|state| !state.error.is_empty()),
-            move || {
-                view()
-                    .p_3()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(ERROR)
-                    .child(
-                        text(move || snapshot.with(|state| state.error.clone()))
-                            .test_id("workspace-error")
-                            .text_sm()
-                            .text_color(ERROR)
-                            .selectable(true),
-                    )
-            },
-        ))
+    let show_status = computed(move || {
+        snapshot.with(|state| {
+            !state.status.is_empty() && state.status != tr(snapshot, "preferences.saved")
+        })
+    });
+    when(
+        move || show_status.get() || snapshot.with(|state| !state.error.is_empty()),
+        move || {
+            view()
+                .gap_2()
+                .mt(px(20.0))
+                .child(when(
+                    move || show_status.get(),
+                    move || {
+                        text(move || snapshot.with(|state| state.status.clone()))
+                            .test_id("workspace-status")
+                            .text_size(px(12.0))
+                            .text_color(MUTED)
+                    },
+                ))
+                .child(when(
+                    move || snapshot.with(|state| !state.error.is_empty()),
+                    move || {
+                        view()
+                            .p_3()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(ERROR)
+                            .child(
+                                text(move || snapshot.with(|state| state.error.clone()))
+                                    .test_id("workspace-error")
+                                    .text_sm()
+                                    .text_color(ERROR)
+                                    .selectable(true),
+                            )
+                    },
+                ))
+        },
+    )
 }

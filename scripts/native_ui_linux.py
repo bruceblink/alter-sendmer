@@ -22,6 +22,13 @@ def run(*args: str, timeout: float = 8, check: bool = True) -> str:
 
 
 class LinuxDriver:
+    evidence_metadata = {
+        "accessibility": "AT-SPI; desktop/application cache mask NONE; live D-Bus properties and interfaces",
+        "upstream_limitation": "accesskit_atspi_common 0.19.1 can report raw ENABLED for a disabled button",
+        "effective_enabled": "For action controls: raw_enabled AND live Action.get_n_actions() > 0; raw_enabled and action_count are retained separately",
+        "empty_edit": "Only explicit inspect_empty_edit performs the reversible real input probe; ordinary clipboard reads do not certify empty text",
+    }
+
     def __init__(self, output: Path):
         if os.environ.get("ALTER_SENDMER_NATIVE_PRIVATE_SESSION") != "1":
             raise RuntimeError("Linux native automation requires test-desktop-native-linux.sh and its private D-Bus/XDG session")
@@ -81,10 +88,17 @@ class LinuxDriver:
     def roots(self, pid: int | None = None) -> list:
         self.pump()
         desktop = Atspi.get_desktop(0)
+        # libatspi 2.52 cannot consume this provider's newer cache-event
+        # signatures. Query live interfaces/states instead of retaining the
+        # first disabled state of controls that later become actionable.
+        desktop.set_cache_mask(Atspi.Cache.NONE)
+        desktop.clear_cache()
         roots = []
         for index in range(desktop.get_child_count()):
             child = desktop.get_child_at_index(index)
             if child is not None and (pid is None or child.get_process_id() == pid):
+                child.set_cache_mask(Atspi.Cache.NONE)
+                child.clear_cache()
                 roots.append(child)
         return roots
 
@@ -112,14 +126,22 @@ class LinuxDriver:
             "combo box": "ComboBox", "check box": "CheckBox", "toggle button": "CheckBox",
         }
         role = element.get_role_name()
+        raw_enabled = states.contains(Atspi.StateType.ENABLED)
+        action = element.get_action_iface()
+        action_count = action.get_n_actions() if action is not None else 0
+        needs_action = role in ("push button", "button", "check box", "toggle button", "combo box")
         result = {
             "name": element.get_name() or "", "id": element.get_accessible_id() or "",
             "role": roles.get(role, role), "native_role": role,
-            "enabled": states.contains(Atspi.StateType.ENABLED),
+            # accesskit_atspi_common 0.19.1 reports ENABLED even for disabled
+            # buttons. NSH removes their Click/Focus actions. Keep both facts;
+            # never claim that the incorrect upstream ENABLED bit was fixed.
+            "raw_enabled": raw_enabled, "action_count": action_count,
+            "enabled": raw_enabled and (action_count > 0 if needs_action else True),
+            "enabled_basis": "raw_enabled_and_live_action" if needs_action else "raw_enabled",
             "offscreen": not states.contains(Atspi.StateType.SHOWING),
             "focused": states.contains(Atspi.StateType.FOCUSED),
             "states": [state.value_nick for state in states.get_states()],
-            "interfaces": list(element.get_interfaces()),
         }
         if role in ("check box", "toggle button"):
             state = Atspi.StateType.PRESSED if role == "toggle button" else Atspi.StateType.CHECKED
@@ -431,6 +453,7 @@ class LinuxDriver:
             items = []
             for element in self.elements(self.roots(pid)):
                 item = self.summary(element)
+                item["interfaces"] = list(element.get_interfaces())
                 if len(item["name"]) > 100:
                     item["name"] = "[long native text redacted]"
                 items.append(item)
@@ -453,8 +476,27 @@ class LinuxDriver:
             run("xdotool", "key", "--clearmodifiers", *request["keys_linux"])
         elif op == "select":
             self.activate(pid, self.required(pid, {**request["match"], "control": "choice"}))
-            time.sleep(0.15)
-            self.activate(pid, self.required(pid, {"name": request["value"], "control": "option"}, False))
+            if request["match"].get("id") == "language-select":
+                deadline = time.monotonic() + 5
+                search = None
+                while time.monotonic() < deadline:
+                    search = self.find(pid, {"id": "language-search", "role": "Edit"}, False)
+                    if search is not None:
+                        break
+                    time.sleep(0.05)
+                if search is None:
+                    raise RuntimeError("The native language popup did not expose its search input")
+                self.set_text(pid, search, request["value"])
+            deadline = time.monotonic() + 5
+            option = None
+            while time.monotonic() < deadline:
+                option = self.find(pid, {"name": request["value"], "control": "option"}, False)
+                if option is not None:
+                    break
+                time.sleep(0.05)
+            if option is None:
+                raise RuntimeError(f"The native popup did not expose the requested visible option: {request['value']}")
+            self.activate(pid, option)
         elif op == "toggle":
             element = self.required(pid, {**request["match"], "control": "toggle"})
             if self.summary(element)["checked"] != request["value"]:
