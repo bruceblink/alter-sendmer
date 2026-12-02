@@ -259,6 +259,8 @@ fn real_component_mount_requests_state_and_delivers_host_actions() {
     ui.press("choose_folder");
     assert_eq!(ui.take_actions()[0]["action"], "choose_folder");
     ui.press("nav-settings");
+    ui.press("settings-more");
+    assert!(ui.take_actions().is_empty());
     ui.press("check_updates");
     assert_eq!(ui.take_actions()[0]["action"], "check_updates");
 }

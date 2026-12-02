@@ -170,15 +170,13 @@ fn source_chooser(snapshot: Signal<NshSnapshot>, choosing: Signal<bool>) -> impl
         .flex_row()
         .items_center()
         .justify_center()
-        .gap_2()
         .child(
-            text(move || tr(snapshot, "workspace.chooseSource"))
+            text(move || format!("{} ↗", tr(snapshot, "workspace.chooseSource")))
                 .text_size(px(13.12))
                 .line_height(px(19.68))
                 .font_weight(FontWeight::BOLD)
                 .text_color(ACCENT_FOREGROUND),
         )
-        .child(text("↗").text_size(px(13.12)).text_color(ACCENT_FOREGROUND))
 }
 
 fn send_control(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
@@ -315,6 +313,8 @@ fn receive_panel(ticket: Signal<InputDraft>, snapshot: Signal<NshSnapshot>) -> i
                             text(move || tr(snapshot, "receiver.ticketLabel"))
                                 .text_size(px(11.68))
                                 .line_height(px(17.52))
+                                .h(move || px(17.52 * font_scale()))
+                                .number_of_lines(1)
                                 .font_weight(FontWeight::BOLD),
                         )
                         .child(
@@ -326,7 +326,7 @@ fn receive_panel(ticket: Signal<InputDraft>, snapshot: Signal<NshSnapshot>) -> i
                                 .selected(expanded)
                                 .on_press(move || expanded.update(|value| *value = !*value))
                                 .w(px(28.0))
-                                .h(px(17.52))
+                                .h(move || px(17.52 * font_scale()))
                                 .rounded(px(4.0))
                                 .focus_visible(|s| s.bg(SELECTED).border_1().border_color(ACCENT))
                                 .child(text("⋯").text_size(px(16.0)).text_color(ACCENT)),
@@ -424,7 +424,9 @@ fn ticket_input(ticket: Signal<InputDraft>, snapshot: Signal<NshSnapshot>) -> im
         .auto_capitalize(AutoCapitalize::None)
         .multiline(false)
         .scrollbar(true)
-        .flex_1()
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
+        .basis(ticket_preferred_width)
         .min_w(px(0.0))
         .h(px(44.0))
         .px(px(12.8))
@@ -435,6 +437,13 @@ fn ticket_input(ticket: Signal<InputDraft>, snapshot: Signal<NshSnapshot>) -> im
         .text_size(px(16.0))
         .text_color(FOREGROUND)
         .focus_visible(|s| s.border_color(ACCENT))
+}
+
+fn ticket_preferred_width() -> Points {
+    // A twenty-character basis mirrors the prototype's text input. The long
+    // draft must never determine the row's intrinsic width.
+    let font = format!("400 {}px {UI_FONT}", 16.0 * font_scale());
+    px(measure_text(&font, "0").0 * 20.0 + 2.0 * 12.8 + 2.0)
 }
 
 fn receive_control(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
@@ -463,10 +472,12 @@ fn receive_control(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
             });
             post(action, None);
         })
-        .flex_shrink_0()
+        .flex_row()
+        .flex_shrink(1.0)
         .items_center()
         .justify_center()
-        .h(px(44.0))
+        .min_w(px(44.0))
+        .min_h(px(44.0))
         .px(px(14.4))
         .rounded(px(10.4))
         .bg(AdaptiveColor::TRANSPARENT)
@@ -476,6 +487,9 @@ fn receive_control(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
         .focus_visible(|style| style.border_color(FOREGROUND))
         .child(
             text(move || tr(snapshot, receive_button_key(&snapshot.get())))
+                .min_w(px(0.0))
+                .flex_shrink(1.0)
+                .text_center()
                 .text_size(px(13.12))
                 .line_height(px(19.68))
                 .font_weight(FontWeight::BOLD)

@@ -137,6 +137,18 @@ def main() -> int:
         report["error"] = f"{type(error).__name__}: {error}"
         report["status"] = "failed"
         print(report["error"], file=sys.stderr, flush=True)
+        if app is not None and app.poll() is None:
+            try:
+                tree = driver.request({"pid": app.pid, "op": "tree"})
+                (output / "failure-accessibility.json").write_text(json.dumps(tree, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            except Exception as tree_error:
+                report["failure_tree_error"] = str(tree_error)
+            try:
+                target = output / "failure-native-client.png"
+                report["failure_capture"] = driver.request({"pid": app.pid, "op": "capture", "path": str(target)})
+                report["failure_capture"].update(file=target.name, captured_at_utc=datetime.now(timezone.utc).isoformat())
+            except Exception as capture_error:
+                report["failure_capture_error"] = str(capture_error)
     finally:
         if app is not None and app.poll() is None:
             try:

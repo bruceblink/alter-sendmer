@@ -1,4 +1,4 @@
-param()
+param([Parameter(Mandatory = $true)][string]$EvidenceDirectory)
 
 # A local stdin/stdout driver for test-desktop-native.py. It operates the real
 # Windows accessibility tree and common file dialogs. No application bridge is used.
@@ -26,6 +26,7 @@ public static class NativeAcceptanceWin {
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     public static void Click(IntPtr h, int x, int y) {
         var p = new Point { X = x, Y = y }; ScreenToClient(h, ref p);
         var l = (IntPtr)((p.X & 65535) | ((p.Y & 65535) << 16));
@@ -37,6 +38,44 @@ public static class NativeAcceptanceWin {
         SendMessage(h, 0x020A, (IntPtr)(delta << 16), (IntPtr)((x & 65535) | ((y & 65535) << 16)));
     }
 }
+public static class NativeAcceptanceDisplay {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct Mode {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+        public ushort SpecVersion, DriverVersion, Size, DriverExtra;
+        public uint Fields;
+        public int PositionX, PositionY;
+        public uint DisplayOrientation, DisplayFixedOutput;
+        public short Color, Duplex, YResolution, TTOption, Collate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string FormName;
+        public ushort LogPixels;
+        public uint BitsPerPel, PelsWidth, PelsHeight, DisplayFlags, DisplayFrequency;
+        public uint ICMMethod, ICMIntent, MediaType, DitherType, Reserved1, Reserved2, PanningWidth, PanningHeight;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplaySettings(string device, int index, ref Mode mode);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int ChangeDisplaySettings(ref Mode mode, uint flags);
+    public static Mode Current() {
+        var mode = new Mode { Size = (ushort)Marshal.SizeOf(typeof(Mode)) };
+        if (!EnumDisplaySettings(null, -1, ref mode)) throw new InvalidOperationException("Cannot read the active display mode.");
+        return mode;
+    }
+    public static Mode[] Supported() {
+        var modes = new System.Collections.Generic.List<Mode>();
+        for (int index = 0; index < 4096; index++) {
+            var mode = new Mode { Size = (ushort)Marshal.SizeOf(typeof(Mode)) };
+            if (!EnumDisplaySettings(null, index, ref mode)) break;
+            modes.Add(mode);
+        }
+        return modes.ToArray();
+    }
+    public static int Apply(Mode mode, bool test) {
+        mode.DriverExtra = 0;
+        mode.Fields = 0x007c0000; // bits/pixel, width, height, display flags, frequency
+        return ChangeDisplaySettings(ref mode, test ? 2u : 0u);
+    }
+}
 '@
 [void][NativeAcceptanceWin]::SetThreadDpiAwarenessContext([IntPtr](-4))
 if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') { throw 'Windows native driver requires -Sta.' }
@@ -44,6 +83,47 @@ if (-not [Environment]::UserInteractive) { throw 'Windows native driver requires
 $originalClipboard = [Windows.Forms.Clipboard]::GetDataObject()
 $script:handle = [IntPtr]::Zero
 $script:targetProcess = $null
+$script:originalDisplayMode = [NativeAcceptanceDisplay]::Current()
+$script:displayChanged = $false
+$script:displayEvidence = [ordered]@{
+    method = 'EnumDisplaySettings / ChangeDisplaySettings; temporary mode, no registry update'
+    original = $script:originalDisplayMode; changes = @(); restored = $null
+}
+
+function Write-DisplayEvidence {
+    $script:displayEvidence.current = [NativeAcceptanceDisplay]::Current()
+    $script:displayEvidence | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 (Join-Path $EvidenceDirectory 'windows-display.json')
+}
+
+function Display-Bounds {
+    return [Drawing.Rectangle]::new([NativeAcceptanceWin]::GetSystemMetrics(76), [NativeAcceptanceWin]::GetSystemMetrics(77),
+        [NativeAcceptanceWin]::GetSystemMetrics(78), [NativeAcceptanceWin]::GetSystemMetrics(79))
+}
+
+function Ensure-DisplaySize([int]$Width, [int]$Height) {
+    $bounds = Display-Bounds
+    if ($bounds.Width -ge $Width -and $bounds.Height -ge $Height) { return }
+    $supported = @([NativeAcceptanceDisplay]::Supported())
+    $script:displayEvidence.supported_sizes = @($supported | ForEach-Object { "$($_.PelsWidth)x$($_.PelsHeight)@$($_.DisplayFrequency)" } | Sort-Object -Unique)
+    $candidates = @($supported | Where-Object {
+        $_.PelsWidth -ge $Width -and $_.PelsHeight -ge $Height -and $_.BitsPerPel -ge 32
+    } | Sort-Object @{ Expression = { [long]$_.PelsWidth * $_.PelsHeight } }, @{ Expression = { -[int]$_.DisplayFrequency } })
+    foreach ($mode in $candidates) {
+        $tested = [NativeAcceptanceDisplay]::Apply($mode, $true)
+        if ($tested -ne 0) { continue }
+        $applied = [NativeAcceptanceDisplay]::Apply($mode, $false)
+        $script:displayEvidence.changes += @{ requested = $mode; result = $applied; at_utc = [DateTime]::UtcNow.ToString('o') }
+        if ($applied -eq 0) {
+            $script:displayChanged = $true
+            Start-Sleep -Milliseconds 400
+            $bounds = Display-Bounds
+            Write-DisplayEvidence
+            if ($bounds.Width -ge $Width -and $bounds.Height -ge $Height) { return }
+        }
+    }
+    Write-DisplayEvidence
+    throw "No real supported display mode can contain the requested ${Width}x${Height} native client. Inspect windows-display.json."
+}
 
 function Roots {
     $condition = [Windows.Automation.PropertyCondition]::new(
@@ -65,7 +145,7 @@ function Matches($Element, $Match) {
         $pattern = $null
         $supported = switch ($Match.control) {
             'toggle' { $Element.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern) }
-            'choice' { $Element.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern) -or $Element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) }
+            'choice' { $current.ControlType -eq [Windows.Automation.ControlType]::ComboBox -and ($Element.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern) -or $Element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) }
             'option' { $Element.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern) -or $Element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) }
         }
         if (-not $supported) { return $false }
@@ -142,7 +222,7 @@ function Read-Value($Control) {
     $pattern = $null
     if ($Control.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { return $pattern.Current.Value }
     if ($Control.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) { return $pattern.DocumentRange.GetText(-1) }
-    return $Control.Current.Name
+    throw 'The native control exposes neither ValuePattern nor TextPattern; its accessible Name is not its input value.'
 }
 
 function Summary($Control) {
@@ -247,6 +327,7 @@ function Capture([string]$Path) {
             client = @{ width = $width; height = $height; screen_x = $origin.X; screen_y = $origin.Y }
             outer = @{ x = $outer.Left; y = $outer.Top; width = $bitmap.Width; height = $bitmap.Height }
             crop_origin = @{ x = $crop.X; y = $crop.Y }; dpi = [NativeAcceptanceWin]::GetDpiForWindow($script:handle)
+            display = @{ bounds = (Display-Bounds); mode = [NativeAcceptanceDisplay]::Current() }
             sampled_colors = $colors.Count
         }
     } finally {
@@ -278,6 +359,14 @@ function Dispatch($Request) {
         'find' { $control = Find-Control $Request.match ([bool]$Request.scroll); if ($null -eq $control) { return $null }; return (Summary $control) }
         'activate' { Activate (Required-Control $Request.match); return $true }
         'value' { return (Read-Value (Required-Control $Request.match)) }
+        'inspect_empty_edit' {
+            if ($Request.match.id -ne 'receive-ticket' -or -not $Request.disabled_match) { throw 'The empty-input inspection is restricted to receive-ticket and its receive action.' }
+            $control = Required-Control $Request.match
+            $value = [string](Read-Value $control)
+            $primary = Required-Control $Request.disabled_match
+            if ($value.Length -eq 0 -and $primary.Current.IsEnabled) { throw 'The empty native receive input has an enabled receive action.' }
+            return @{ empty = $value.Length -eq 0; original_utf8_bytes = [Text.Encoding]::UTF8.GetByteCount($value); mechanism = 'Native UI Automation ValuePattern / TextPattern'; real_edit_performed = $false; undo_restored = $true; clipboard_restored = $true }
+        }
         'set_text' { Set-Text (Required-Control $Request.match) ([string]$Request.value); return $true }
         'keys' {
             if ($Request.match) { (Required-Control $Request.match).SetFocus() }
@@ -305,13 +394,21 @@ function Dispatch($Request) {
         'dialog' { return (Dialog $Request) }
         'capture' { return (Capture ([string]$Request.path)) }
         'resize' {
+            Ensure-DisplaySize ([int]$Request.width) ([int]$Request.height)
+            [void][NativeAcceptanceWin]::ShowWindow($script:handle, 9)
             $outer = [NativeAcceptanceWin+Rect]::new(); $client = [NativeAcceptanceWin+Rect]::new()
+            $origin = [NativeAcceptanceWin+Point]::new()
             [void][NativeAcceptanceWin]::GetWindowRect($script:handle, [ref]$outer)
             [void][NativeAcceptanceWin]::GetClientRect($script:handle, [ref]$client)
-            $screen = [Windows.Forms.SystemInformation]::VirtualScreen
-            [void][NativeAcceptanceWin]::SetWindowPos($script:handle, [IntPtr]::Zero, $screen.Left, $screen.Top,
+            [void][NativeAcceptanceWin]::ClientToScreen($script:handle, [ref]$origin)
+            $screen = Display-Bounds
+            # Position the measured client origin at the real display origin.
+            # Invisible resize borders/titlebar may extend outside that origin.
+            $placed = [NativeAcceptanceWin]::SetWindowPos($script:handle, [IntPtr]::Zero,
+                $screen.Left - ($origin.X - $outer.Left), $screen.Top - ($origin.Y - $outer.Top),
                 [int]$Request.width + $outer.Right - $outer.Left - $client.Right,
                 [int]$Request.height + $outer.Bottom - $outer.Top - $client.Bottom, 0x0014)
+            if (-not $placed) { throw 'SetWindowPos rejected the requested native client geometry.' }
             Start-Sleep -Milliseconds 300
             [void][NativeAcceptanceWin]::GetClientRect($script:handle, [ref]$client)
             if ($client.Right -ne [int]$Request.width -or $client.Bottom -ne [int]$Request.height) { throw 'Native client size differs from requested pixel dimensions.' }
@@ -328,6 +425,7 @@ function Dispatch($Request) {
 }
 
 try {
+    Write-DisplayEvidence
     while ($null -ne ($line = [Console]::ReadLine())) {
         try {
             $request = $line | ConvertFrom-Json
@@ -339,6 +437,25 @@ try {
         [Console]::WriteLine(($response | ConvertTo-Json -Depth 12 -Compress))
     }
 } finally {
-    if ($null -eq $originalClipboard) { [Windows.Forms.Clipboard]::Clear() }
-    else { [Windows.Forms.Clipboard]::SetDataObject($originalClipboard, $true) }
+    $cleanupErrors = @()
+    try {
+        if ($null -eq $originalClipboard) { [Windows.Forms.Clipboard]::Clear() }
+        else { [Windows.Forms.Clipboard]::SetDataObject($originalClipboard, $true) }
+    } catch { $cleanupErrors += "Clipboard restoration: $($_.Exception.Message)" }
+    try {
+        if ($script:displayChanged) {
+            $restored = [NativeAcceptanceDisplay]::Apply($script:originalDisplayMode, $false)
+            if ($restored -ne 0) { throw "ChangeDisplaySettings restore returned $restored." }
+            $actual = [NativeAcceptanceDisplay]::Current()
+            foreach ($field in @('PelsWidth', 'PelsHeight', 'BitsPerPel', 'DisplayFlags', 'DisplayFrequency')) {
+                if ($actual.$field -ne $script:originalDisplayMode.$field) { throw "The original display $field was not restored." }
+            }
+        }
+        $script:displayEvidence.restored = $true
+    } catch {
+        $script:displayEvidence.restored = $false
+        $cleanupErrors += "Display restoration: $($_.Exception.Message)"
+    }
+    Write-DisplayEvidence
+    if ($cleanupErrors.Count) { throw ($cleanupErrors -join '; ') }
 }

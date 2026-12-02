@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import platform
 import subprocess
 
 from playwright.sync_api import sync_playwright
@@ -20,6 +21,7 @@ def capture_reference(output, dimensions, executable=None):
     output.mkdir(parents=True, exist_ok=True)
     metadata = {
         "kind": "original-design-reference",
+        "platform": platform.platform(),
         "source_commit": subprocess.check_output(
             ["git", "log", "-1", "--format=%H", "--", str(prototype)],
             cwd=root, text=True,

@@ -13,7 +13,8 @@ func emit(_ value: Any) throws {
 let arguments = Array(CommandLine.arguments.dropFirst())
 guard arguments.count == 2 else { fatalError("Usage: native-macos-inspect inspect|focus|quit|image PID|PNG") }
 if arguments[0] == "image" {
-    guard let image = NSBitmapImageRep(contentsOfFile: arguments[1]), let pixels = image.bitmapData else {
+    let imageData = try Data(contentsOf: URL(fileURLWithPath: arguments[1]))
+    guard let image = NSBitmapImageRep(data: imageData), let pixels = image.bitmapData else {
         fatalError("Native screenshot is not a readable bitmap")
     }
     var colors = Set<String>()
@@ -22,9 +23,12 @@ if arguments[0] == "image" {
     // but blank GPU surface cannot pass on title text or traffic-light pixels.
     for y in stride(from: 96, to: image.pixelsHigh - 24, by: 19) {
         for x in stride(from: 24, to: image.pixelsWide - 24, by: 19) {
-            guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+            guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(NSColorSpace.deviceRGB) else { continue }
             colors.insert("\(Int(color.redComponent * 255)),\(Int(color.greenComponent * 255)),\(Int(color.blueComponent * 255))")
-            brightness.append(Double(color.redComponent * 0.2126 + color.greenComponent * 0.7152 + color.blueComponent * 0.0722))
+            let red = Double(color.redComponent) * 0.2126
+            let green = Double(color.greenComponent) * 0.7152
+            let blue = Double(color.blueComponent) * 0.0722
+            brightness.append(red + green + blue)
         }
     }
     let average = brightness.reduce(0, +) / Double(max(1, brightness.count))

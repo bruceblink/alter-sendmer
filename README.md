@@ -142,6 +142,10 @@ The functional runner starts two real application processes with independent pro
 Windows UI Automation or Linux AT-SPI, uses the native file dialogs and clipboard, and verifies
 received files against the fixture's frozen SHA-256 inventory. Its report records each case,
 process exit, cleanup result, and the workflows that were not exercised.
+The extended cases protect an existing conflicting destination, check a real new connection at
+zero progress, verify New Transfer, and exercise 16,384/16,385-byte UTF-8 input with a non-BMP
+character. Linux's explicitly recorded empty-input probe temporarily edits and undoes the input;
+it is separate from ordinary value reads and runs only after checking the reset's other effects.
 
 ```powershell
 cargo build --locked --bin alter-sendmer
@@ -177,7 +181,7 @@ The authoritative visual reference is the unchanged
 Capture the reference with Playwright/Chromium, and capture native pages through the real desktop:
 
 ```sh
-python3 scripts/capture-prototype-reference.py /tmp/alter-sendmer-reference
+python3 scripts/capture-prototype-reference.py --output /tmp/alter-sendmer-reference
 bash scripts/test-desktop-native-linux.sh /tmp/alter-sendmer-pages target/debug/alter-sendmer --capture-pages
 python3 scripts/compare-ui-screenshots.py <reference.png> <native.png> \
   --output <comparison-directory> --state-note '<page, locale, theme and content state>'
@@ -189,6 +193,12 @@ It produces a side-by-side image, a 50% overlay, an amplified difference image, 
 metrics. Pixel metrics describe differences; they do not automatically establish acceptance.
 The prototype's demonstration transfers remain design data. Real desktop captures use actual
 application state, and production behavior differences are recorded explicitly.
+
+CI also runs `scripts/capture-visual-evidence.py <native-evidence-directory>` on Windows and Linux.
+It captures the unchanged prototype on the same runner, verifies the reference source hashes and
+18 page/theme/size combinations, and pairs them with the clean checkout's native images. Browser
+dependencies use an isolated temporary runtime outside the uploaded evidence. A
+`captured_and_compared` result means all image pairs exist; visual acceptance still requires review.
 
 ## Privacy and License
 

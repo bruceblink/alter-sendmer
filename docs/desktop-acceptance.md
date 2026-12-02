@@ -52,7 +52,7 @@
 | U08 | [updater_tests.rs](../src/updater_tests.rs)：当前/旧版/空响应、平台选择、坏 manifest、检查超时后重试、下载超时、篡改 payload/签名拒绝 | 测试专用 loopback 服务与公钥；验签拒绝必须是 `Minisign` 错误。检查阶段网络断开不能算验签通过。合法测试 payload 只下载验签，不安装当前程序 |
 | U09 | [locale.rs](../src/locale.rs)、[nsh_ui_tests.rs](../src/nsh_ui_tests.rs)：21 locale 文案与最小宽度组件布局 | catalog 和近似文字引擎布局；不证明 21 种语言的系统输入、真实字体、RTL、搜索和原生重启路径 |
 
-## 3. 原生功能脚本的九个用例
+## 3. 原生功能脚本的十二个用例
 
 入口：[test-desktop-native.py](../scripts/test-desktop-native.py)。Windows 使用 UI Automation，Linux 使用 AT-SPI。脚本启动两个独立 GUI 进程，通过系统选择器和真实剪贴板操作，不向宿主注入传输状态。Linux 包装器把结果放在指定目录的 `results/` 下。
 
@@ -67,8 +67,11 @@
 | N07 `diagnostics-and-native-export` | 显示真实 sendmer 版本诊断；原生目录选择；导出内容与界面一致、SHA-256、无完整 ticket/测试绝对路径 | `pending` | `pending` | `not_executed` |
 | N08 `actual-update-check-and-recovery` | 真实生产更新入口；观测本次请求及终态；遇到错误时再次检查并记录按钮恢复 | `pending` | `pending` | `not_executed` |
 | N09 `native-graceful-shutdown` | 原生关闭窗口，进程按时正常退出；finally 清理结果也必须合格 | `pending` | `pending` | `not_executed` |
+| N10 `target-conflict-and-terminal-edit` | 同名目标旧文件 SHA 不变；唯一新增 target_conflict 失败记录；原生换目录成功；从实际完成态改无效票据；关闭发送端后用有效旧票据发起真实连接并观测 0%，再以新票据完成 | `pending` | `pending` | `not_executed` |
+| N11 `new-transfer-reset` | 两个进程通过 New Transfer 清除源、票据、旧结果和旧进度；整个滚动区负断言；空票据与禁用接收动作 | `pending` | `pending` | `not_executed` |
+| N12 `unicode-ticket-byte-boundaries` | 含非 BMP 字符的 16,384 / 16,385 UTF-8 字节输入；原生编辑和明确粘贴分别验证；拒绝后完整保留旧值 | `pending` | `pending` | `not_executed` |
 
-macOS 当前只有单独窗口截图脚本，没有上述九项功能 runner。不得把 macOS 的编译或窗口出现填成九项通过。
+macOS 当前只有单独窗口截图脚本，没有上述十二项功能 runner。不得把 macOS 的编译或窗口出现填成十二项通过。
 
 以下断言边界必须跟随报告保留：
 
@@ -77,7 +80,9 @@ macOS 当前只有单独窗口截图脚本，没有上述九项功能 runner。�
 - N02 的配置文件正确不证明共享上传限速、接收方上限、会话寿命和 TTL 的实际运行效果。
 - N08 必须分别记录 `up_to_date`、`available` 或 `error`。请求失败后控件恢复可以证明错误处理路径，但不能称为成功联网检查。`checking_disabled_observed=false` 必须原样保留。
 - fixture 的 expected inventory 在传输前冻结。验收比较完整输出与该清单，并核对源未变化、没有源/目标别名。实际 SHA 结果需要随报告保留，不能只写“文件相同”。
-- 只有九项完整执行、没有 `blocked/failed`、无异常中断、进程退出与清理合格，runner 总体才可为 `passed`。该结果仍不覆盖第 4 节明确列出的未执行项。
+- N10～N12 在 N05 后、N06 前执行，具体顺序以 runner 的 `planned_cases` 为准。
+- Linux 当前锁定依赖没有给输入框提供 AT-SPI TextRun。非空内容通过真实聚焦、全选、复制读取，并恢复原剪贴板。空输入不能由剪贴板未变化推定。N11/N12 使用独立的可逆键盘探针：先检查旧状态确已清除，再在末尾粘贴唯一标记、复制并确认应用取得剪贴板所有权、推导原始内容、Undo 并恢复剪贴板。该探针会触发真实编辑事件，报告必须注明；不能把它当作只读接口或输入法验收。
+- 只有十二项完整执行、没有 `blocked/failed`、无异常中断、进程退出与清理合格，runner 总体才可为 `passed`。该结果仍不覆盖第 4 节明确列出的未执行项。
 
 ## 4. 现有桌面功能覆盖矩阵
 
@@ -89,18 +94,18 @@ macOS 当前只有单独窗口截图脚本，没有上述九项功能 runner。�
 | 文件、文件夹、保存目录系统选择器 | N03、N04、N07 | Windows/Linux `pending`；macOS `not_executed`；对话框取消路径另行记录 |
 | 文件和文件夹真实拖放 | 宿主已有 drop 入口；当前 runner 未触发 OS 拖放 | `not_executed`；包括传输中拖放被拒绝 |
 | 票据键入、复制、粘贴、保存与导入 | U02、U04、N03、N04、V01 | `pending`；正常导入不自动接收；导入期间新编辑/新会话优先的原生交错场景 `not_executed` |
-| 16,384 / 16,385 UTF-8 字节边界 | U04、V01 的 ASCII 原生边界 | `pending`；非 ASCII 多字节原生输入、粘贴边界 `not_executed`，不能用 ASCII 结果代替 |
+| 16,384 / 16,385 UTF-8 字节边界 | U04、V01 的 ASCII 原生边界、N12 | `pending`；N12 含非 BMP 字符，并分别验证原生编辑和明确粘贴动作 |
 | auto-copy 开关、默认不覆盖剪贴板、显式保存 | U05、N02、N03、N04 | `pending`；真实系统剪贴板与重启值分别留证 |
 | 单文件真实发送/接收及 Unicode 文件名 | U07、N03 | `pending`；需要完整大小和 SHA-256 |
 | TM1 目录、嵌套文件、空文件/空子目录与时间戳 | U07、N04 | `pending`；N04 的非空根目录不能代表“根目录完全为空” |
-| legacy Collection V0 目录及完全空的源目录 | 当前九项没有独立原生场景 | `not_executed`；分别记录核心支持结果和 UI 错误/完成语义 |
+| legacy Collection V0 目录及完全空的源目录 | 当前十二项没有独立原生场景 | `not_executed`；分别记录核心支持结果和 UI 错误/完成语义 |
 | 活动角色、文件计数、进度上限与完成摘要 | U01、U03、U06、N03～N05 | `pending`；文件计数有宿主投影测试，原生计数正确性需单独核对 |
 | 迟到 Started/Progress/Completed 不回退终态 | U03 | 单测执行 `pending`；确定性队列测试不等同于所有真实调度路径 |
-| 接收完成/失败后改票据或保存路径；新尝试进度归零 | U03、U04 | 单测执行 `pending`；原生“旧进度→改输入→连接/提前失败” `not_executed` |
-| 同名目标冲突与原文件保护 | 当前九项未创建冲突目标 | `not_executed`；记录原文件 SHA 不变、UI 错误/可重试属性、换目录后的成功输出 |
+| 接收完成/失败后改票据或保存路径；新尝试进度归零 | U03、U04、N10 | `pending`；N10 必须在真实新连接活动卡上观测 0%，不能由 Failed/Idle 不渲染卡片推定 |
+| 同名目标冲突与原文件保护 | N10 | `pending`；冻结原文件 SHA，检查唯一新增 target_conflict 失败记录，再通过原生选择器换目录并验证成功输出 |
 | 接收非零进度停止、清理与 Try again | U03、U07、N05 | `pending`；预取消 adapter 测试不能代替中途取消 |
 | 发送 Sharing 阶段停止；忙碌动作不可启动新任务 | U01、U03、N03～N05 | `pending`；准备阶段停止/关闭窗口、清理期间重复启动的原生路径 `not_executed` |
-| New transfer 清除输入/结果并开始下一项 | N04、N05 会调用该动作；U02 覆盖 draft 确认 | 调用路径 `pending`；完整空字段、旧结果消失及无旧事件回填的原生断言 `not_executed` |
+| New transfer 清除输入/结果并开始下一项 | U02、N04、N05、N11 | `pending`；N11 对两个真实进程检查输入、源、结果和进度清除；Linux 空输入检查机制和短期观测边界随报告保留 |
 | 持久接收缓存：取消后退出，重启同 profile 并复用 | U05/U07 仅覆盖路径与选项映射；N05 不重启接收进程 | `not_executed`；需核心公开证据证明复用和成功导出后的条目清理，不能修改私有缓存 schema 制造状态 |
 | cache 开关、TTL、prune 空缓存/在途禁用及统计语义 | U03、U05、U07；N02 配置落盘 | 配置层 `pending`；原生 prune 与 expired/active/unknown/retained 的实际行为 `not_executed` |
 | relay、重试、分块、上传限速、接收方上限、会话寿命 | U05、U07、N02 | 输入与映射 `pending`；真实限额/过期/共享速率效果及 relay fallback `not_executed` |
@@ -126,13 +131,29 @@ macOS 当前只有单独窗口截图脚本，没有上述九项功能 runner。�
 
 流程定义：[ci.yml](../.github/workflows/ci.yml)。当前矩阵为 `windows-latest`、`ubuntu-24.04`、`macos-26`。实际 runner 架构必须从日志填写，不能把一个 runner 的通过扩展到该 OS 的所有发布架构。
 
-| 平台 | Source size / fmt / check / strict Clippy / all-features tests / build | 基础原生窗口 | 九项原生功能 | 原型页面捕获 | run / attempt / job / 证据 |
+| 平台 | Source size / fmt / check / strict Clippy / all-features tests / build | 基础原生窗口 | 十二项原生功能 | 原型页面捕获 | run / attempt / job / 证据 |
 | --- | --- | --- | --- | --- | --- |
-| Windows | `pending`，逐 gate 回填 | V01 `pending` | N01～N09 `pending` | V04 `pending` | `pending`；artifact `native-ui-Windows` |
-| Linux | `pending`，逐 gate 回填 | V02 `pending` | N01～N09 `pending` | V04 `pending` | `pending`；artifact `native-ui-Linux` |
+| Windows | `pending`，逐 gate 回填 | V01 `pending` | N01～N12 `pending` | V04 `pending` | `pending`；artifact `native-ui-Windows` |
+| Linux | `pending`，逐 gate 回填 | V02 `pending` | N01～N12 `pending` | V04 `pending` | `pending`；artifact `native-ui-Linux` |
 | macOS | `pending`，逐 gate 回填 | V03 `pending` | `not_executed` | `not_executed` | `pending`；artifact `native-ui-macOS` |
 
 每次重跑保留原失败链接，并写明修复提交。只重跑一个 job 时，该 job 的结论必须绑定其实际 source SHA；其他平台的旧结论不能自动升级到新 SHA。上游 steps 失败导致未执行的 build/capture 应写 `blocked`，不能写通过。
+
+### 已执行轮次（保留失败证据）
+
+| 候选 / CI run | 已核对的结果 | 尚未通过的具体检查 |
+| --- | --- | --- |
+| `1e3697586c6bba2af21ed99f1f270eace0ad0465` / [46982154421](https://github.com/bruceblink/alter-sendmer/actions/runs/46982154421) | 三平台 size、fmt、check 和 strict Clippy 通过 | 760 px 长译文导航越界；Windows 更新签名测试的 HTTP fixture 提前断连。后续原生步骤因测试失败未执行 |
+| `11aebd9dbf5bd0889dcd6559fe7a5510410a50fa` / [46984351355](https://github.com/bruceblink/alter-sendmer/actions/runs/46984351355) | 三平台 size、fmt、check、strict Clippy、102 项测试和真实程序 build 均通过；Windows/Linux 基础原生截图通过 | Linux 设置状态及主题选项读取失败，诊断内容断言失败，完整流程被阻塞，18 页对照捕获未完成；Windows 完整流程与对照捕获在实际屏幕范围检查处失败；macOS 截图 helper 编译失败 |
+
+第二轮 CI 实际 checkout 为 PR merge commit `0b9c1b580b96ae26d780ceb34a2a5291f82b5bf9`。
+GitHub Git 数据确认该提交与候选 `11aebd9` 的 tree 均为
+`74fccd76e7fa3d7d2f09c01c520e17c5923289e4`。原始报告保留 merge commit，不改写为候选 SHA。
+Linux 实际二进制 SHA-256 为 `669de8f4bfe83f1600ac830c3c21be74d0e36f7d125849771e124f2b41fbd35e`。
+该轮 Linux N01、N08、N09 通过；N08 结果为 `up_to_date`，但
+`checking_disabled_observed=false`。其他原生用例不能由此推定通过。
+
+这些已完成轮次不替代最终候选表。后续产品或验收脚本修改需要各自的复验记录。
 
 | 证据编号 | 文件与范围 | 不能据此认定的事项 |
 | --- | --- | --- |

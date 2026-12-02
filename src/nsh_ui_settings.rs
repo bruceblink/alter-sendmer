@@ -38,6 +38,8 @@ pub(super) fn settings(
                         .mb(px(16.0))
                         .text_size(px(13.12))
                         .line_height(px(19.68))
+                        .h(move || px(19.68 * font_scale()))
+                        .number_of_lines(1)
                         .font_weight(FontWeight::BOLD),
                 )
                 .child(each(
@@ -60,15 +62,18 @@ pub(super) fn settings(
                 .child(settings_footer(snapshot, expanded))
                 .child(when(
                     move || expanded.get(),
-                    move || advanced_settings(upload, snapshot),
-                ))
-                .child(view().mt(px(40.0)).child(appearance_settings(snapshot)))
-                .child(
-                    view()
-                        .mt(px(40.0))
-                        .child(super::activity::diagnostics(snapshot)),
-                )
-                .child(view().mt(px(24.0)).child(update_settings(snapshot))),
+                    move || {
+                        view()
+                            .child(advanced_settings(upload, snapshot))
+                            .child(view().mt(px(40.0)).child(appearance_settings(snapshot)))
+                            .child(
+                                view()
+                                    .mt(px(40.0))
+                                    .child(super::activity::diagnostics(snapshot)),
+                            )
+                            .child(view().mt(px(24.0)).child(update_settings(snapshot)))
+                    },
+                )),
         )
 }
 

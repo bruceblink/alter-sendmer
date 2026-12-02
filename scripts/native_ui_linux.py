@@ -7,13 +7,14 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import uuid
 
 import gi
 
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, Gio, GLib  # noqa: E402
 
-from native_x11 import client_geometry
+from native_x11 import client_geometry, clipboard_owner
 
 
 def run(*args: str, timeout: float = 8, check: bool = True) -> str:
@@ -111,14 +112,19 @@ class LinuxDriver:
             "combo box": "ComboBox", "check box": "CheckBox", "toggle button": "CheckBox",
         }
         role = element.get_role_name()
-        return {
+        result = {
             "name": element.get_name() or "", "id": element.get_accessible_id() or "",
             "role": roles.get(role, role), "native_role": role,
             "enabled": states.contains(Atspi.StateType.ENABLED),
             "offscreen": not states.contains(Atspi.StateType.SHOWING),
             "focused": states.contains(Atspi.StateType.FOCUSED),
-            "checked": states.contains(Atspi.StateType.CHECKED),
+            "states": [state.value_nick for state in states.get_states()],
+            "interfaces": list(element.get_interfaces()),
         }
+        if role in ("check box", "toggle button"):
+            state = Atspi.StateType.PRESSED if role == "toggle button" else Atspi.StateType.CHECKED
+            result["checked"] = states.contains(state)
+        return result
 
     def find_in(self, roots, match: dict):
         matches = []
@@ -134,6 +140,10 @@ class LinuxDriver:
                 if match.get("contains") and match["contains"] not in data["name"]:
                     continue
                 if match.get("control"):
+                    if match["control"] == "choice" and data["role"] != "ComboBox":
+                        continue
+                    if match["control"] == "toggle" and data["native_role"] not in ("check box", "toggle button"):
+                        continue
                     action = element.get_action_iface()
                     if action is None or action.get_n_actions() == 0:
                         continue
@@ -203,10 +213,132 @@ class LinuxDriver:
         self.activate_window(pid)
         run("xdotool", "key", "--clearmodifiers", "space")
 
-    @staticmethod
-    def value(element) -> str:
+    def focus_edit(self, pid: int, element) -> None:
+        self.activate_window(pid)
+        component = element.get_component_iface()
+        if component is None or not component.grab_focus():
+            raise RuntimeError("The native input did not accept focus for copying")
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            self.pump()
+            if self.summary(element)["focused"]:
+                return
+            time.sleep(0.03)
+        raise RuntimeError("The requested native input never became focused")
+
+    def restore_clipboard(self, original_owner: int, original: bytes) -> None:
+        if original_owner:
+            self.clipboard_write(original)
+            if self.clipboard_read() != original:
+                raise RuntimeError("The clipboard content was not restored after reading native input")
+        else:
+            clipboard_owner(clear=True)
+            if clipboard_owner():
+                raise RuntimeError("The previously empty clipboard selection was not restored")
+
+    def value(self, pid: int, element) -> str:
         text = element.get_text_iface()
-        return text.get_text(0, -1) if text is not None else element.get_name() or ""
+        if text is not None:
+            return text.get_text(0, -1)
+        if self.summary(element)["role"] != "Edit":
+            raise RuntimeError("The native control has no readable Text interface")
+        # NSH 0.7.2 supplies AccessKit Node.value without TextRuns, so its Linux
+        # entries have no AT-SPI Text interface. Read a real nonempty selection.
+        # An unchanged clipboard is ambiguous for an empty field and must fail.
+        original_owner = clipboard_owner()
+        original = self.clipboard_read() if original_owner else b""
+        marker = f"alter-sendmer-read-probe-{uuid.uuid4()}".encode("ascii")
+        try:
+            self.focus_edit(pid, element)
+            self.clipboard_write(marker)
+            run("xdotool", "key", "--clearmodifiers", "ctrl+a", "ctrl+c")
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                self.pump()
+                copied = self.clipboard_read()
+                if copied != marker:
+                    if not self.summary(element)["focused"]:
+                        raise RuntimeError("Native focus changed while reading the input")
+                    if not copied:
+                        raise RuntimeError("An empty input requires a native Text interface or the explicit reversible empty-input probe")
+                    return copied.decode("utf-8")
+                time.sleep(0.05)
+            raise RuntimeError("AT-SPI exposes no Text interface and copying did not produce text; an empty value cannot be confirmed")
+        finally:
+            self.restore_clipboard(original_owner, original)
+
+    def inspect_empty_edit(self, pid: int, request: dict) -> dict:
+        if request["match"].get("id") != "receive-ticket" or not request.get("disabled_match"):
+            raise RuntimeError("The reversible empty-input probe is restricted to receive-ticket with its receive action")
+        element = self.required(pid, request["match"])
+        if self.summary(element)["role"] != "Edit" or not element.get_state_set().contains(Atspi.StateType.EDITABLE):
+            raise RuntimeError("The reversible probe requires the real editable receive-ticket input")
+        initial_primary = self.required(pid, request["disabled_match"])
+        if self.summary(initial_primary)["enabled"]:
+            raise RuntimeError("The empty-input probe requires an initially disabled receive action")
+        original_owner = clipboard_owner()
+        original = self.clipboard_read() if original_owner else b""
+        marker = f"native-empty-edit-{uuid.uuid4()}".encode("ascii")
+        pasted, before, restored = False, None, False
+        try:
+            self.focus_edit(pid, element)
+            run("xdotool", "key", "--clearmodifiers", "ctrl+End")
+            self.clipboard_write(marker)
+            marker_owner = clipboard_owner()
+            run("xdotool", "key", "--clearmodifiers", "--delay", "100", "ctrl+v")
+            pasted = True
+            run("xdotool", "key", "--clearmodifiers", "--delay", "100", "ctrl+a", "ctrl+c")
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                self.pump()
+                # Empty original content copies exactly the insertion marker.
+                # Require ownership to move from our xclip to the application,
+                # so an unchanged marker cannot stand in for a real copy.
+                if clipboard_owner() != marker_owner:
+                    copied = self.clipboard_read()
+                    if not copied.endswith(marker) or not self.summary(element)["focused"]:
+                        raise RuntimeError("The native copy did not confirm the appended unique marker and input focus")
+                    before = copied[:-len(marker)]
+                    break
+                time.sleep(0.05)
+            if before is None:
+                raise RuntimeError("The reversible empty-input probe did not observe a real application copy")
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                self.pump()
+                primary = self.find(pid, request["disabled_match"], False)
+                if primary is not None and self.summary(primary)["enabled"]:
+                    break
+                time.sleep(0.05)
+            else:
+                raise RuntimeError("The real receive action never became enabled after the confirmed marker edit")
+        finally:
+            try:
+                if pasted:
+                    self.focus_edit(pid, element)
+                    run("xdotool", "key", "--clearmodifiers", "ctrl+z")
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline:
+                        self.pump()
+                        control = self.find(pid, request["disabled_match"], False)
+                        if before == b"" and control is not None and not self.summary(control)["enabled"]:
+                            restored = True
+                            break
+                        if before and self.value(pid, element).encode("utf-8") == before:
+                            restored = True
+                            break
+                        time.sleep(0.05)
+                    if not restored:
+                        raise RuntimeError("Undo did not confirm restoration of the editable input and disabled receive action")
+            finally:
+                self.restore_clipboard(original_owner, original)
+        return {
+            "empty": before == b"", "original_utf8_bytes": len(before),
+            "mechanism": "Native Ctrl+End / unique-marker paste / Ctrl+A+C / clipboard ownership change / Ctrl+Z",
+            "real_edit_performed": True, "undo_restored": restored, "clipboard_restored": True,
+            "host_state_sequence": ["disabled", "enabled after marker", "disabled after undo"],
+            "limitation": "The probe temporarily emits real input changes; absence of old transfer state must be checked before invoking it",
+        }
 
     def set_text(self, pid: int, element, value: str) -> None:
         self.activate_window(pid)
@@ -216,10 +348,18 @@ class LinuxDriver:
         editable = element.get_editable_text_iface()
         if editable is not None and editable.set_text_contents(value):
             return
+        if value == "":
+            run("xdotool", "key", "--clearmodifiers", "ctrl+a", "BackSpace")
+            return
         self.clipboard_write(value)
         run("xdotool", "key", "--clearmodifiers", "ctrl+a", "ctrl+v")
 
-    def clipboard_write(self, value: str) -> None:
+    @staticmethod
+    def clipboard_read() -> bytes:
+        return subprocess.run(["xclip", "-selection", "clipboard", "-o"], capture_output=True, timeout=3, check=True).stdout
+
+    def clipboard_write(self, value: str | bytes) -> None:
+        encoded = value.encode("utf-8") if isinstance(value, str) else value
         if self.clipboard is not None and self.clipboard.poll() is None:
             self.clipboard.terminate()
             self.clipboard.wait(timeout=3)
@@ -227,8 +367,19 @@ class LinuxDriver:
             ["xclip", "-selection", "clipboard", "-quiet"], stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-        self.clipboard.stdin.write(value.encode("utf-8"))
+        self.clipboard.stdin.write(encoded)
         self.clipboard.stdin.close()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if self.clipboard.poll() is not None:
+                raise RuntimeError("The owned clipboard writer exited before taking ownership")
+            try:
+                if self.clipboard_read() == encoded:
+                    return
+            except subprocess.CalledProcessError:
+                pass
+            time.sleep(0.03)
+        raise RuntimeError("The owned clipboard writer did not publish its text")
 
     def dialog(self, pid: int, request: dict) -> dict:
         deadline = time.monotonic() + 12
@@ -275,7 +426,7 @@ class LinuxDriver:
             self.clipboard_write(request["value"])
             return True
         if op == "clipboard_read":
-            return run("xclip", "-selection", "clipboard", "-o")
+            return self.clipboard_read().decode("utf-8")
         if op == "tree":
             items = []
             for element in self.elements(self.roots(pid)):
@@ -290,7 +441,9 @@ class LinuxDriver:
         if op == "activate":
             self.activate(pid, self.required(pid, request["match"]))
         elif op == "value":
-            return self.value(self.required(pid, request["match"]))
+            return self.value(pid, self.required(pid, request["match"]))
+        elif op == "inspect_empty_edit":
+            return self.inspect_empty_edit(pid, request)
         elif op == "set_text":
             self.set_text(pid, self.required(pid, request["match"]), request["value"])
         elif op == "keys":

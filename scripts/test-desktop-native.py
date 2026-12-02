@@ -26,6 +26,7 @@ import traceback
 
 from native_acceptance_fixtures import create, digest, verify
 from native_ui_windows import WindowsDriver
+import native_boundary_acceptance as boundaries
 
 
 def now() -> str:
@@ -190,6 +191,10 @@ class Acceptance:
                             self.write_json(f"{name}-{app.name}-accessibility.json", tree)
                         except Exception:
                             pass
+                        try:
+                            self.capture(app, f"{name}-{app.name}-failure")
+                        except Exception as capture_error:
+                            case.setdefault("failure_capture_errors", []).append(self.redact(str(capture_error)))
         case["finished_at_utc"] = now()
         self.write_json("native-functional-report.json", self.report)
         print(json.dumps({"case": name, "status": case["status"], "error": case.get("error")}), flush=True)
@@ -330,7 +335,7 @@ class Acceptance:
     def stop_sender(self) -> None:
         self.navigate(self.sender, "workspace")
         self.press(self.sender, "sender.stopSharing", "stop-active-transfer", role="Button")
-        wait_for("sender shutdown and editable source selection", lambda: not self.find(self.sender, "sender.stopSharing", "stop-active-transfer"), timeout=20)
+        wait_for("sender cleanup and the enabled native source picker", lambda: (self.find(self.sender, "workspace.chooseSource", "choose-source", scroll=True, role="Button") or {}).get("enabled"), timeout=20)
 
     def reset(self, app: Instance) -> None:
         self.navigate(app, "workspace")
@@ -457,6 +462,7 @@ class Acceptance:
     def update_check(self) -> dict:
         app = self.receiver
         self.navigate(app, "settings")
+        self.reveal(app, "update.checkNow", "check_updates", "workspace.advancedSettings", "settings-more")
         results = []
 
         def read_status():
@@ -570,6 +576,9 @@ class Acceptance:
             ("file-send-receive-and-error-recovery", self.file_roundtrip, ("settings-and-restart-persistence",)),
             ("tm1-directory-and-ticket-file-import", self.folder_roundtrip, ("file-send-receive-and-error-recovery",)),
             ("real-progress-cancel-and-retry", self.cancel_retry, ("tm1-directory-and-ticket-file-import",)),
+            ("target-conflict-and-terminal-edit", lambda: boundaries.target_conflict_and_terminal_edit(self, wait_for), ("real-progress-cancel-and-retry",)),
+            ("new-transfer-reset", lambda: boundaries.new_transfer_reset(self, wait_for), ("target-conflict-and-terminal-edit",)),
+            ("unicode-ticket-byte-boundaries", lambda: boundaries.unicode_ticket_byte_boundaries(self, wait_for), ("new-transfer-reset",)),
             ("history-restart-and-confirmed-clear", self.history, ("real-progress-cancel-and-retry",)),
             ("diagnostics-and-native-export", self.diagnostics, ("native-startup-and-client-sizes",)),
             ("actual-update-check-and-recovery", self.update_check, ("native-startup-and-client-sizes",)),

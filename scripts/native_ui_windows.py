@@ -11,8 +11,8 @@ class WindowsDriver:
     def __init__(self, output: Path):
         self.log = (output / "windows-driver.log").open("wb")
         self.process = subprocess.Popen(
-            ["powershell.exe", "-NoLogo", "-NoProfile", "-Sta", "-ExecutionPolicy", "Bypass", "-File",
-             str(Path(__file__).with_name("native-ui-windows-driver.ps1"))],
+            ["powershell.exe", "-NoLogo", "-NoProfile", "-Sta", "-File",
+             str(Path(__file__).with_name("native-ui-windows-driver.ps1")), "-EvidenceDirectory", str(output)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
             text=True, encoding="utf-8", bufsize=1,
         )
@@ -53,10 +53,10 @@ class WindowsDriver:
                 pass
             code = self.process.wait(timeout=5)
             if code != 0:
-                raise RuntimeError(f"Windows native driver exited with {code}; clipboard restoration is unconfirmed")
+                raise RuntimeError(f"Windows native driver exited with {code}; clipboard/display restoration is unconfirmed")
         except subprocess.TimeoutExpired:
             self.process.terminate()
             self.process.wait(timeout=3)
-            raise RuntimeError("The Windows driver needed forced termination; clipboard restoration is unconfirmed")
+            raise RuntimeError("The Windows driver needed forced termination; clipboard/display restoration is unconfirmed")
         finally:
             self.log.close()

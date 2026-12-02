@@ -136,6 +136,8 @@ pub(super) fn eyebrow(
     text(move || tr(snapshot, key))
         .text_size(px(10.72))
         .line_height(px(12.864))
+        .h(move || px(12.864 * font_scale()))
+        .number_of_lines(1)
         .font_weight(FontWeight(750))
         .letter_spacing(px(1.5))
         .text_color(if accent { ACCENT } else { QUIET })
@@ -145,16 +147,23 @@ pub(super) fn status_dot() -> View {
     view()
         .size(px(7.2))
         .flex_shrink_0()
-        .rounded_full()
-        .bg(ACCENT_STRONG)
-        .shadow([BoxShadow {
-            offset_x: px(0.0),
-            offset_y: px(0.0),
-            blur: px(0.0),
-            spread: px(3.84),
-            color: rgba(0x37c8931f).into(),
-            inset: false,
-        }])
+        .relative()
+        .pointer_events(PointerEvents::None)
+        .child(
+            view()
+                .absolute()
+                .left(px(-3.84))
+                .top(px(-3.84))
+                .size(px(14.88))
+                .rounded_full()
+                .bg(AdaptiveColor::rgb(0x37c893, 0x37c893).opacity(0.12)),
+        )
+        .child(
+            view()
+                .size(px(7.2))
+                .rounded_full()
+                .bg(ACCENT_STRONG),
+        )
 }
 
 pub(super) fn transport_badge(

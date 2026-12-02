@@ -46,7 +46,7 @@ pixel matches:
   operation. Fake pauses or fake progress must not be inserted for a screenshot.
 - Empty and populated history reflect real transfer outcomes. Production has an explicit confirmed
   clear-history action, diagnostics, and real completion details.
-- The application settings shortcut uses `AS`; no account identity or signed-in avatar is implied.
+- The round settings shortcut retains the prototype's decorative `BL` text and a settings accessibility label; it does not add an account or login flow.
 - Receive options and advanced preferences expose existing desktop functions. Their collapsed
   state preserves the prototype's primary layout. Saving settings performs actual persistence.
 
@@ -79,6 +79,33 @@ Measured reference anchors at 1024 × 720, dark workspace:
 | Composer grid | 281.1875 | 337.1875 | 676.625 | 245 |
 | Send panel | 281.1875 | 337.1875 | 330.3125 | 245 |
 | Receive panel | 627.5 | 337.1875 | 330.3125 | 245 |
+
+## First native comparison in this iteration
+
+The Linux screenshots from [CI run 46984351355](https://github.com/bruceblink/alter-sendmer/actions/runs/46984351355)
+were opened alongside their original dark-workspace references at 1024 × 720 and 760 × 560.
+CI checked out merge commit `0b9c1b580b96ae26d780ceb34a2a5291f82b5bf9`; its tree and PR head
+`11aebd9dbf5bd0889dcd6559fe7a5510410a50fa` both resolve to
+`74fccd76e7fa3d7d2f09c01c520e17c5923289e4`. Capture metadata retains the actual checkout SHA.
+
+| Dark workspace | Mean absolute RGB difference / 255 | Fraction with a channel difference > 16 | Rescaled / masked |
+| --- | ---: | ---: | --- |
+| 1024 × 720 | 3.886469 | 5.380046% | No / 0 pixels |
+| 760 × 560 | 5.282792 | 6.866306% | No / 0 pixels |
+
+These whole-image metrics include the prototype's demonstration data, different ticket copy and
+placeholder, actual disabled state, and the `AS` settings shortcut. They are not pass scores.
+Manual review confirms that the large layout mismatch has been corrected: top bar, sidebar,
+responsive navigation, heading wrapping, composer columns and content order now follow the
+prototype. The minimum-width navigation is visible without the earlier overflow.
+
+Remaining findings at this commit include the receiver button's single-line label where the
+prototype wraps, the source-button arrow spacing, the status halo shape, and approximately 1–3 px
+of accumulated vertical text/line-box displacement. NSH/GPUI rounds measured text sizes up to
+whole pixels; fixed single-line labels can be corrected without constraining translated multiline
+content to a Chinese-only height. Settings/appearance overflow, the other pages, light theme,
+and the 1440 × 1024 size still require the full capture set. This round does not pass visual
+acceptance, and it does not establish any platform's complete functional acceptance.
 
 ## Reproduction and final evidence
 

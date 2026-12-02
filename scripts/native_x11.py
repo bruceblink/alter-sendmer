@@ -4,6 +4,28 @@ import ctypes
 import ctypes.util
 
 
+def clipboard_owner(*, clear: bool = False) -> int:
+    """Inspect, or restore the absence of, the private X11 clipboard owner."""
+    x11 = ctypes.CDLL(ctypes.util.find_library("X11"))
+    x11.XOpenDisplay.argtypes, x11.XOpenDisplay.restype = [ctypes.c_char_p], ctypes.c_void_p
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    x11.XInternAtom.argtypes, x11.XInternAtom.restype = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int], ctypes.c_ulong
+    x11.XGetSelectionOwner.argtypes, x11.XGetSelectionOwner.restype = [ctypes.c_void_p, ctypes.c_ulong], ctypes.c_ulong
+    x11.XSetSelectionOwner.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    display = x11.XOpenDisplay(None)
+    if not display:
+        raise RuntimeError("XOpenDisplay failed while inspecting the private clipboard")
+    try:
+        selection = x11.XInternAtom(display, b"CLIPBOARD", 0)
+        if clear:
+            x11.XSetSelectionOwner(display, selection, 0, 0)
+            x11.XSync(display, 0)
+        return x11.XGetSelectionOwner(display, selection)
+    finally:
+        x11.XCloseDisplay(display)
+
+
 def client_geometry(window: str) -> dict:
     """Read the client drawable itself; do not mistake a WM frame for its content."""
     class Attributes(ctypes.Structure):

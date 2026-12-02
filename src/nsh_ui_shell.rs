@@ -83,7 +83,7 @@ pub(super) fn header(
                         .bg(ACCENT)
                         .focus_visible(|s| s.border_2().border_color(FOREGROUND))
                         .child(
-                            text("AS")
+                            text("BL")
                                 .text_size(px(10.88))
                                 .font_weight(FontWeight(750))
                                 .text_color(ACCENT_FOREGROUND),
