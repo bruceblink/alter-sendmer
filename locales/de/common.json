@@ -100,5 +100,15 @@
     "receiveFailedDesc": "Datei konnte nicht empfangen werden",
     "openFolderFailed": "Ordner öffnen fehlgeschlagen",
     "openFolderFailedDesc": "Download-Ordner konnte nicht geöffnet werden"
+  },
+  "workspace": {
+    "title": "Übertragungsbereich",
+    "trustNotice": "Tickets nur mit vertrauenswürdigen Personen teilen. Wer ein Ticket besitzt, kann die Dateien anfordern.",
+    "emptyActive": "Keine aktiven Übertragungen",
+    "result": "Übertragungsergebnis",
+    "details": "Einzelheiten",
+    "clearHistoryPrompt": "Lokalen Übertragungsverlauf löschen? Ihre Dateien bleiben erhalten.",
+    "keepHistory": "Verlauf behalten",
+    "installUpdate": "Update installieren"
   }
 }

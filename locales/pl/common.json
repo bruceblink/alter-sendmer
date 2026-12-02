@@ -100,5 +100,15 @@
       "receiveFailedDesc": "Nie udało się odebrać pliku",
       "openFolderFailed": "Nie udało się otworzyć folderu",
       "openFolderFailedDesc": "Nie udało się otworzyć folderu pobierania"
-    }
+    },
+  "workspace": {
+    "title": "Obszar transferów",
+    "trustNotice": "Udostępniaj bilety tylko zaufanym osobom. Każdy, kto ma bilet, może zażądać plików.",
+    "emptyActive": "Brak aktywnych transferów",
+    "result": "Wynik transferu",
+    "details": "Szczegóły",
+    "clearHistoryPrompt": "Usunąć lokalną historię transferów? Twoje pliki zostaną zachowane.",
+    "keepHistory": "Zachowaj historię",
+    "installUpdate": "Zainstaluj aktualizację"
   }
+}

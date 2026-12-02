@@ -93,12 +93,11 @@ impl AlterSendmeApp {
     }
 
     pub(crate) fn status_text(&self, key: &str, fallback: &str) -> String {
-        let value = self.text(key);
-        if value == key {
-            fallback.to_owned()
-        } else {
-            value
-        }
+        self.locale
+            .ui_copy(key)
+            .or_else(|| Locale::English.ui_copy(key))
+            .unwrap_or(fallback)
+            .to_owned()
     }
 
     /// Reports whether the sender completion card represents an interrupted transfer.
@@ -107,7 +106,15 @@ impl AlterSendmeApp {
     }
 
     pub(crate) fn select_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.is_transfer_busy() || self.update_installing {
+            return;
+        }
         if path.exists() {
+            self.generation += 1;
+            self.clear_completion();
+            self.send_phase = TransferPhase::Idle;
+            self.receive_phase = TransferPhase::Idle;
+            self.sender_event_state = EventSessionState::default();
             self.selected_is_dir = path.is_dir();
             self.selected_path = Some(path);
             self.send_progress = Progress {
@@ -129,10 +136,17 @@ impl AlterSendmeApp {
             );
             self.publish_nsh_state();
             cx.notify();
+        } else {
+            self.error = Some(self.text("errors.filesystem"));
+            cx.notify();
         }
     }
 
     pub(crate) fn choose_send_path(&mut self, cx: &mut Context<Self>) {
+        if self.is_transfer_busy() || self.update_installing {
+            return;
+        }
+        let generation = self.generation;
         let prompt = self.text("sender.browseFile");
         // Windows 的系统选择器在同时启用文件和文件夹时会强制切换为文件夹模式。
         // 读取平台能力后关闭混合模式，确保文件选择仍然可用。
@@ -150,7 +164,11 @@ impl AlterSendmeApp {
                 if let Ok(Ok(Some(paths))) = prompt.await
                     && let Some(path) = paths.into_iter().next()
                 {
-                    let _ = app.update(&mut cx, |app, cx| app.select_path(path, cx));
+                    let _ = app.update(&mut cx, |app, cx| {
+                        if app.generation == generation {
+                            app.select_path(path, cx);
+                        }
+                    });
                 }
             }
         })
@@ -158,6 +176,10 @@ impl AlterSendmeApp {
     }
 
     pub(crate) fn choose_send_folder(&mut self, cx: &mut Context<Self>) {
+        if self.is_transfer_busy() || self.update_installing {
+            return;
+        }
+        let generation = self.generation;
         let prompt = self.text("transfer.folder");
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -172,7 +194,11 @@ impl AlterSendmeApp {
                 if let Ok(Ok(Some(paths))) = prompt.await
                     && let Some(path) = paths.into_iter().next()
                 {
-                    let _ = app.update(&mut cx, |app, cx| app.select_path(path, cx));
+                    let _ = app.update(&mut cx, |app, cx| {
+                        if app.generation == generation {
+                            app.select_path(path, cx);
+                        }
+                    });
                 }
             }
         })
@@ -180,6 +206,10 @@ impl AlterSendmeApp {
     }
 
     pub(crate) fn choose_save_path(&mut self, cx: &mut Context<Self>) {
+        if self.is_transfer_busy() || self.update_installing {
+            return;
+        }
+        let generation = self.generation;
         let prompt = self.text("receiver.saveToFolder");
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -195,8 +225,22 @@ impl AlterSendmeApp {
                     && let Some(path) = paths.into_iter().next()
                 {
                     let _ = app.update(&mut cx, |app, cx| {
+                        if app.generation != generation
+                            || app.is_transfer_busy()
+                            || app.update_installing
+                        {
+                            return;
+                        }
                         app.save_path = path;
-                        app.status = app.status_text("save", "Download folder selected");
+                        if super::app_nsh::receive_edit_resets_phase(app.receive_phase) {
+                            app.generation += 1;
+                            app.receive_phase = TransferPhase::Idle;
+                            app.receiver_event_state = EventSessionState::default();
+                            app.clear_completion();
+                        }
+                        app.error = None;
+                        app.status = app.text("receiver.saveToFolder");
+                        app.publish_nsh_state();
                         cx.notify();
                     });
                 }
@@ -268,7 +312,7 @@ impl AlterSendmeApp {
 
     /// Installs a verified update or starts an explicit update check when none is cached.
     pub(crate) fn open_update_or_check(&mut self, cx: &mut Context<Self>) {
-        if self.update_installing || self.update_checking {
+        if self.update_installing || self.update_checking || self.is_transfer_busy() {
             return;
         }
         if let Some(info) = self.update_info.clone() {

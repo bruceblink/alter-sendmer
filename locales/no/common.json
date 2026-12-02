@@ -100,5 +100,15 @@
     "receiveFailedDesc": "Kunne ikke overføre fil",
     "openFolderFailed": "Kunne ikke åpne mappe",
     "openFolderFailedDesc": "Kunne ikke åpne nedlastingsmappen"
+  },
+  "workspace": {
+    "title": "Overføringsområde",
+    "trustNotice": "Del billetter bare med personer du stoler på. Alle med en billett kan be om filene.",
+    "emptyActive": "Ingen aktive overføringer",
+    "result": "Overføringsresultat",
+    "details": "Detaljer",
+    "clearHistoryPrompt": "Slette lokal overføringshistorikk? Filene dine beholdes.",
+    "keepHistory": "Behold historikk",
+    "installUpdate": "Installer oppdatering"
   }
 }

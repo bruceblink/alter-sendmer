@@ -100,5 +100,15 @@
     "receiveFailedDesc": "Falha ao receber arquivo",
     "openFolderFailed": "Falha ao Abrir Pasta",
     "openFolderFailedDesc": "Falha ao abrir pasta de download"
+  },
+  "workspace": {
+    "title": "Área de transferências",
+    "trustNotice": "Compartilhe os tickets apenas com pessoas de confiança. Quem tiver um ticket poderá solicitar os arquivos.",
+    "emptyActive": "Nenhuma transferência ativa",
+    "result": "Resultado da transferência",
+    "details": "Detalhes",
+    "clearHistoryPrompt": "Limpar o histórico local de transferências? Seus arquivos serão mantidos.",
+    "keepHistory": "Manter histórico",
+    "installUpdate": "Instalar atualização"
   }
 }

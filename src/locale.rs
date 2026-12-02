@@ -28,10 +28,6 @@ pub enum Locale {
     TraditionalChinese,
 }
 
-#[expect(
-    dead_code,
-    reason = "Locale labels remain for the staged NSH localization migration."
-)]
 impl Locale {
     /// Returns every locale supported by the original AlterSendme client.
     pub const fn all() -> &'static [Self] {
@@ -152,6 +148,34 @@ impl Locale {
 #[cfg(test)]
 mod tests {
     use super::Locale;
+
+    #[test]
+    fn every_locale_translates_the_native_workspace() {
+        let required = [
+            "workspace.title",
+            "workspace.trustNotice",
+            "workspace.emptyActive",
+            "workspace.result",
+            "workspace.details",
+            "workspace.clearHistoryPrompt",
+            "workspace.keepHistory",
+            "workspace.installUpdate",
+        ];
+        for locale in Locale::all().iter().copied() {
+            for key in required {
+                let translated = locale.lookup(key).expect("workspace key exists");
+                assert!(!translated.is_empty());
+                if locale != Locale::English {
+                    assert_ne!(
+                        translated,
+                        Locale::English.lookup(key).unwrap(),
+                        "locale {} still falls back for {key}",
+                        locale.code()
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn includes_every_original_locale() {

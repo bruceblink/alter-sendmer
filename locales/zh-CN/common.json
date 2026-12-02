@@ -191,5 +191,15 @@
     "retryable": "可以重试",
     "openFolderFailed": "打开文件夹失败",
     "openFolderFailedDesc": "无法打开下载文件夹"
+  },
+  "workspace": {
+    "title": "传输工作区",
+    "trustNotice": "请仅向可信的人分享票据。持有票据的人可以请求文件。",
+    "emptyActive": "当前没有活动传输",
+    "result": "传输结果",
+    "details": "详细信息",
+    "clearHistoryPrompt": "清除本地传输历史？此操作不会删除文件。",
+    "keepHistory": "保留历史",
+    "installUpdate": "安装更新"
   }
 }

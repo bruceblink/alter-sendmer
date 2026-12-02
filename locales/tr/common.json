@@ -100,5 +100,15 @@
     "receiveFailedDesc": "Dosya alınamadı",
     "openFolderFailed": "Klasörü Açma Başarısız",
     "openFolderFailedDesc": "İndirme klasörü açılamadı"
+  },
+  "workspace": {
+    "title": "Aktarım çalışma alanı",
+    "trustNotice": "Biletleri yalnızca güvendiğiniz kişilerle paylaşın. Bilete sahip herkes dosyaları isteyebilir.",
+    "emptyActive": "Etkin aktarım yok",
+    "result": "Aktarım sonucu",
+    "details": "Ayrıntılar",
+    "clearHistoryPrompt": "Yerel aktarım geçmişi silinsin mi? Dosyalarınız korunacaktır.",
+    "keepHistory": "Geçmişi koru",
+    "installUpdate": "Güncellemeyi yükle"
   }
 }

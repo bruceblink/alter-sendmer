@@ -4,6 +4,8 @@ mod app;
 mod locale;
 mod nsh_bridge;
 mod nsh_ui;
+#[cfg(test)]
+mod nsh_ui_tests;
 mod transfer;
 mod updater;
 
@@ -66,105 +68,123 @@ pub fn run(_started_at: Instant) -> Result<(), Box<dyn std::error::Error>> {
     nsh_platform_gpui::set_ui_sets(vec![nsh_base::registry()]);
     gpui_kit::application()
         .with_assets(AppAssets)
-        .run(move |cx| {
-            cx.set_menus(vec![Menu {
-                name: "AlterSendmer".into(),
-                items: vec![MenuItem::action("Quit AlterSendmer", Quit)],
-                disabled: false,
-            }]);
-            cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
-            cx.bind_keys([
-                KeyBinding::new("cmd-q", Quit, None),
-                KeyBinding::new("ctrl-q", Quit, None),
-                KeyBinding::new("alt-f4", Quit, None),
-                KeyBinding::new("tab", Tab, None),
-                KeyBinding::new("shift-tab", TabPrev, None),
-            ]);
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(
-                    None,
-                    size(px(1024.0), px(720.0)),
-                    cx,
-                )),
-                window_min_size: Some(size(px(760.0), px(560.0))),
-                is_resizable: true,
-                is_minimizable: true,
-                titlebar: Some(TitlebarOptions {
-                    title: Some("AlterSendmer".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
-            if let Err(error) = cx.open_window(options, move |window, cx| {
-                let nsh_view = cx.new(|cx| {
-                    let view = AppView::new(
-                        NshAppOptions {
-                            app_id: "top.likanug.alter-sendmer".into(),
-                            title: "AlterSendmer".into(),
-                            appearance: nsh_platform_gpui::Appearance::Dark,
-                            ..NshAppOptions::default()
-                        },
-                        window,
-                        cx,
-                    );
-                    view.on_error(|error| tracing::error!(error = %error, "NSH surface error"));
-                    view.load(NshApp::Rust(NshRoot::of::<nsh_ui::AlterSendmerShell>()));
-                    view
-                });
-                let host = nsh_view.update(cx, |view, _| view.host());
-                let (nsh_commands, nsh_command_receiver) = async_channel::unbounded();
-                host.handle("nsh.action", move |call| {
-                    match serde_json::from_value::<nsh_bridge::NshAction>(call.data().clone()) {
-                        Ok(action) => {
-                            let _ = nsh_commands.try_send(action);
-                        }
-                        Err(error) => {
-                            tracing::warn!(error = %error, "ignored malformed NSH action");
-                        }
-                    }
-                });
-                let nsh_events = Arc::new(move |name: &str, value: serde_json::Value| {
-                    let _ = host.send(name.to_owned(), value);
-                });
-                let app = cx.new(|cx| {
-                    app::AlterSendmeApp::new(
-                        window,
-                        cx,
-                        nsh_view.clone(),
-                        nsh_events.clone(),
-                        nsh_command_receiver,
-                    )
-                });
-                // Keep the entity alive until the app-level quit hook has drained transfer resources.
-                let app_for_quit = app.clone();
-                cx.on_app_quit(move |cx| {
-                    let (send_result, receive_done) =
-                        app_for_quit.update(cx, |app, _| app.take_shutdown_resources());
-                    async move {
-                        let cleanup = async move {
-                            if let Some(done) = receive_done {
-                                let _ = done.await;
-                            }
-                            if let Some(result) = send_result {
-                                let _ = result.close().await;
-                            }
-                        };
-                        let _ = tokio::time::timeout(Duration::from_secs(2), cleanup).await;
-                    }
-                })
-                .detach();
-                app
-            }) {
-                tracing::error!(error = %error, "failed to open AlterSendmer window");
-                cx.quit();
-            }
-        });
+        .run(initialize_application);
     Ok(())
+}
+
+fn initialize_application(cx: &mut App) {
+    cx.set_menus(vec![Menu {
+        name: "AlterSendmer".into(),
+        items: vec![MenuItem::action("Quit AlterSendmer", Quit)],
+        disabled: false,
+    }]);
+    cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("ctrl-q", Quit, None),
+        KeyBinding::new("alt-f4", Quit, None),
+        KeyBinding::new("tab", Tab, None),
+        KeyBinding::new("shift-tab", TabPrev, None),
+    ]);
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(
+            None,
+            size(px(1024.0), px(720.0)),
+            cx,
+        )),
+        window_min_size: Some(size(px(760.0), px(560.0))),
+        is_resizable: true,
+        is_minimizable: true,
+        titlebar: Some(TitlebarOptions {
+            title: Some("AlterSendmer".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    if let Err(error) = cx.open_window(options, create_workspace) {
+        tracing::error!(error = %error, "failed to open AlterSendmer window");
+        cx.quit();
+    }
+}
+
+fn create_workspace(window: &mut Window, cx: &mut App) -> Entity<app::AlterSendmeApp> {
+    let nsh_view = cx.new(|cx| {
+        let view = AppView::new(
+            NshAppOptions {
+                app_id: "top.likanug.alter-sendmer".into(),
+                title: "AlterSendmer".into(),
+                appearance: app::initial_appearance(),
+                ..NshAppOptions::default()
+            },
+            window,
+            cx,
+        );
+        view.on_error(|error| tracing::error!(error = %error, "NSH surface error"));
+        view
+    });
+    let host = nsh_view.update(cx, |view, _| view.host());
+    let (nsh_commands, nsh_command_receiver) = async_channel::unbounded();
+    host.handle("nsh.action", move |call| {
+        match serde_json::from_value::<nsh_bridge::NshAction>(call.data().clone()) {
+            Ok(action) => {
+                let _ = nsh_commands.try_send(action);
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, "ignored malformed NSH action");
+            }
+        }
+    });
+    let nsh_events = Arc::new(move |name: &str, value: serde_json::Value| {
+        let _ = host.send(name.to_owned(), value);
+    });
+    let app = cx.new(|cx| {
+        app::AlterSendmeApp::new(
+            window,
+            cx,
+            nsh_view.clone(),
+            nsh_events.clone(),
+            nsh_command_receiver,
+        )
+    });
+    // Register the host and command pump before mounting. The component requests its initial
+    // snapshot on mount, so restored preferences cannot be lost to an early host event.
+    nsh_view.update(cx, |view, _| {
+        view.load(NshApp::Rust(
+            NshRoot::of::<nsh_ui::AlterSendmerShell>()
+                .capabilities_json(r#"{"host":["nsh.action"]}"#),
+        ));
+    });
+    install_shutdown_hook(&app, cx);
+    app
+}
+
+fn install_shutdown_hook(app: &Entity<app::AlterSendmeApp>, cx: &mut App) {
+    // Keep the entity alive until the quit hook has drained transfer resources.
+    let app_for_quit = app.clone();
+    cx.on_app_quit(move |cx| {
+        let (send_result, receive_done, send_cleanup_done) =
+            app_for_quit.update(cx, |app, _| app.take_shutdown_resources());
+        async move {
+            let cleanup = async move {
+                if let Some(done) = receive_done {
+                    let _ = done.await;
+                }
+                if let Some(done) = send_cleanup_done {
+                    let _ = done.await;
+                }
+                if let Some(result) = send_result {
+                    let _ = result.close().await;
+                }
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(2), cleanup).await;
+        }
+    })
+    .detach();
 }

@@ -100,5 +100,15 @@
     "receiveFailedDesc": "No se pudo recibir el archivo",
     "openFolderFailed": "Error al abrir la carpeta",
     "openFolderFailedDesc": "No se pudo abrir la carpeta de descargas"
+  },
+  "workspace": {
+    "title": "Área de transferencias",
+    "trustNotice": "Comparte los tickets solo con personas de confianza. Cualquiera que tenga un ticket puede solicitar los archivos.",
+    "emptyActive": "No hay transferencias activas",
+    "result": "Resultado de la transferencia",
+    "details": "Detalles",
+    "clearHistoryPrompt": "¿Borrar el historial local de transferencias? Tus archivos se conservarán.",
+    "keepHistory": "Conservar historial",
+    "installUpdate": "Instalar actualización"
   }
 }

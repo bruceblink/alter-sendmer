@@ -100,5 +100,15 @@
     "receiveFailedDesc": "Impossibile ricevere il file",
     "openFolderFailed": "Apertura Cartella Fallita",
     "openFolderFailedDesc": "Impossibile aprire la cartella di download"
+  },
+  "workspace": {
+    "title": "Area trasferimenti",
+    "trustNotice": "Condividi i ticket solo con persone fidate. Chi possiede un ticket può richiedere i file.",
+    "emptyActive": "Nessun trasferimento attivo",
+    "result": "Risultato del trasferimento",
+    "details": "Dettagli",
+    "clearHistoryPrompt": "Cancellare la cronologia locale dei trasferimenti? I file saranno conservati.",
+    "keepHistory": "Conserva cronologia",
+    "installUpdate": "Installa aggiornamento"
   }
 }

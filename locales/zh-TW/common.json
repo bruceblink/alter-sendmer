@@ -170,5 +170,15 @@
     "receiveFailedDesc": "無法接收檔案",
     "openFolderFailed": "開啟資料夾失敗",
     "openFolderFailedDesc": "無法開啟下載資料夾"
+  },
+  "workspace": {
+    "title": "傳輸工作區",
+    "trustNotice": "請只向信任的人分享票據。持有票據的人可以請求檔案。",
+    "emptyActive": "目前沒有進行中的傳輸",
+    "result": "傳輸結果",
+    "details": "詳細資訊",
+    "clearHistoryPrompt": "清除本機傳輸記錄？此操作不會刪除檔案。",
+    "keepHistory": "保留記錄",
+    "installUpdate": "安裝更新"
   }
 }

@@ -195,6 +195,10 @@ pub(crate) fn load_preferences() -> Preferences {
 /// Decodes persisted preferences while treating an invalid upload limit as unrestricted.
 pub(crate) fn parse_preferences(contents: &str) -> Option<Preferences> {
     let mut preferences = serde_json::from_str::<Preferences>(contents).ok()?;
+    // The adapter already treats every non-disabled legacy value as automatic relay.
+    if preferences.relay != "disabled" {
+        preferences.relay = "default".to_owned();
+    }
     if !matches!(
         preferences.max_upload_rate_mib_per_sec,
         None | Some(1..=MAX_UPLOAD_RATE_MIB_PER_SEC)

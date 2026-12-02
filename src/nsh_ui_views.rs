@@ -1,392 +1,473 @@
-//! NSH 传输工作区的页面视图。
+//! Send and receive composers with separate capabilities and live transfer cards.
 
 use super::*;
 
-pub(super) fn workspace(ticket: Signal<String>, snapshot: Signal<NshSnapshot>) -> impl IntoElement {
+pub(super) fn workspace(
+    ticket: Signal<InputDraft>,
+    snapshot: Signal<NshSnapshot>,
+) -> impl IntoElement {
     view()
-        .gap_8()
+        .gap_5()
+        .child(section_title(snapshot, "workspace.title"))
         .child(
-            view()
-                .gap_2()
-                .child(text("即时传输").text_sm().text_color(ACCENT))
-                .child(
-                    text("把文件交给可信的人")
-                        .text_4xl()
-                        .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child(
-                    text("选择一个动作，所有传输状态都会在当前工作区中保持可见。")
-                        .text_base()
-                        .text_color(MUTED),
-                ),
-        )
-        .child(
-            view()
-                .flex_row()
-                .gap_4()
-                .child(send_panel(snapshot))
-                .child(receive_panel(ticket, snapshot)),
+            text(move || tr(snapshot, "appSubtitle"))
+                .text_sm()
+                .text_color(MUTED),
         )
         .child(active_transfers(snapshot))
+        .child(when(
+            move || snapshot.with(show_completion),
+            move || completion(snapshot),
+        ))
+        .child(send_panel(snapshot))
+        .child(receive_panel(ticket, snapshot))
 }
 
 fn send_panel(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
-    view()
-        .flex_1()
-        .gap_4()
-        .p_6()
-        .rounded_2xl()
-        .border_1()
-        .border_color(ACCENT)
-        .bg(CARD)
+    card()
+        .child(section_title(snapshot, "sender.title"))
         .child(
-            text("发送文件")
-                .text_2xl()
-                .font_weight(FontWeight::SEMIBOLD),
-        )
-        .child(
-            text("生成一次性票据，让对方直接接收。")
+            text(move || tr(snapshot, "sender.subtitle"))
                 .text_sm()
                 .text_color(MUTED),
         )
         .child(
-            button()
-                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "choose_send"})))
-                .mt_8()
-                .py_4()
-                .rounded_lg()
-                .bg(ACCENT)
-                .child(
-                    text(move || {
-                        if snapshot.with(|value| value.selected_name.is_empty()) {
-                            "选择文件或目录"
-                        } else {
-                            "重新选择文件或目录"
-                        }
-                    })
-                    .text_color(ACCENT_FOREGROUND)
-                    .font_weight(FontWeight::SEMIBOLD),
-                ),
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_3()
+                .child(action_button(
+                    snapshot,
+                    "sender.browseFile",
+                    "choose_send",
+                    move || snapshot.with(|s| s.busy),
+                ))
+                .child(action_button(
+                    snapshot,
+                    "sender.browseFolder",
+                    "choose_folder",
+                    move || snapshot.with(|s| s.busy),
+                )),
         )
         .child(
-            text(move || {
-                let name = snapshot.with(|value| value.selected_name.clone());
-                if name.is_empty() {
-                    "尚未选择内容".to_owned()
+            text(move || snapshot.with(|state| state.selected_name.clone()))
+                .test_id("selected-name")
+                .text_base()
+                .selectable(true),
+        )
+        .child(send_control(snapshot))
+        .child(when(
+            move || snapshot.with(|s| !s.ticket.is_empty()),
+            move || sender_ticket(snapshot),
+        ))
+}
+
+fn send_control(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
+    button()
+        .test_id("send-primary")
+        .disabled(move || {
+            snapshot.with(|s| !(s.can_start_send || s.can_retry_send || can_stop(s, "stop_send")))
+        })
+        .accessibility_label(move || Some(tr(snapshot, send_button_key(&snapshot.get())).into()))
+        .on_press(move || {
+            if snapshot
+                .with(|s| !(s.can_start_send || s.can_retry_send || can_stop(s, "stop_send")))
+            {
+                return;
+            }
+            let action = snapshot.with(|s| {
+                if can_stop(s, "stop_send") {
+                    "stop_send"
+                } else if s.can_retry_send {
+                    "retry_send"
                 } else {
-                    format!("已选择：{name}")
+                    "start_send"
                 }
-            })
-            .text_xs()
-            .text_color(MUTED),
-        )
+            });
+            post(action, None);
+        })
+        .w_full()
+        .py_3()
+        .px_3()
+        .rounded_lg()
+        .bg(ACCENT)
+        .border_2()
+        .border_color(ACCENT)
+        .disabled_style(|style| style.opacity(0.45))
+        .focus_visible(|style| style.border_color(FOREGROUND))
         .child(
-            button()
-                .disabled(move || snapshot.with(|value| value.selected_name.is_empty()))
-                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "start_send"})))
-                .py_3()
+            text(move || tr(snapshot, send_button_key(&snapshot.get())))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(ACCENT_FOREGROUND),
+        )
+}
+
+fn send_button_key(snapshot: &NshSnapshot) -> &'static str {
+    if snapshot.send_phase == "stopping" {
+        "sender.stoppingTransmission"
+    } else if can_stop(snapshot, "stop_send") {
+        "sender.stopSharing"
+    } else if snapshot.can_retry_send {
+        "transfer.tryAgain"
+    } else {
+        "sender.startSharing"
+    }
+}
+
+fn sender_ticket(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
+    view()
+        .gap_3()
+        .child(text(move || tr(snapshot, "sender.shareThisTicket")).text_sm())
+        .child(
+            input()
+                .test_id("sender-ticket")
+                .label(move || tr(snapshot, "sender.shareThisTicket"))
+                .value(move || snapshot.with(|s| s.ticket.clone()))
+                .readonly(true)
+                .multiline(true)
+                .scrollbar(true)
+                .h(px(76.0))
+                .w_full()
+                .p_3()
                 .rounded_lg()
-                .border_1()
-                .border_color(ACCENT)
-                .child(text("开始发送").text_color(ACCENT)),
+                .bg(INPUT)
+                .text_sm()
+                .text_color(FOREGROUND),
         )
         .child(
-            text(move || {
-                let ticket = snapshot.with(|value| value.ticket.clone());
-                if ticket.is_empty() {
-                    "选择内容后生成接收票据".to_owned()
-                } else {
-                    format!("接收票据：{ticket}")
-                }
-            })
-            .text_xs()
-            .text_color(MUTED),
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_3()
+                .child(action_button(
+                    snapshot,
+                    "sender.copyToClipboard",
+                    "copy_ticket",
+                    move || snapshot.with(|s| s.ticket.is_empty()),
+                ))
+                .child(action_button(
+                    snapshot,
+                    "sender.saveTicket",
+                    "save_ticket",
+                    move || snapshot.with(|s| s.ticket.is_empty()),
+                ))
+                .child(action_button(
+                    snapshot,
+                    "sender.openSharedFolder",
+                    "open_shared_folder",
+                    || false,
+                )),
         )
         .child(
-            button()
-                .disabled(move || snapshot.with(|value| value.ticket.is_empty()))
-                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "copy_ticket"})))
-                .py_2()
-                .child(text("复制票据").text_color(ACCENT)),
-        )
-        .child(
-            text("支持拖放，文件不会经过云端存储")
+            text(move || tr(snapshot, "sender.keepAppOpen"))
                 .text_xs()
                 .text_color(MUTED),
         )
 }
 
-fn receive_panel(ticket: Signal<String>, snapshot: Signal<NshSnapshot>) -> impl IntoElement {
-    view()
-        .flex_1()
-        .gap_4()
-        .p_6()
-        .rounded_2xl()
-        .border_1()
-        .border_color(BORDER)
-        .bg(CARD)
+fn receive_panel(ticket: Signal<InputDraft>, snapshot: Signal<NshSnapshot>) -> impl IntoElement {
+    card()
+        .child(section_title(snapshot, "receiver.title"))
         .child(
-            text("接收传输")
-                .text_2xl()
-                .font_weight(FontWeight::SEMIBOLD),
-        )
-        .child(
-            text("粘贴票据，确认后选择保存位置。")
+            text(move || tr(snapshot, "receiver.subtitle"))
                 .text_sm()
                 .text_color(MUTED),
         )
-        .child(text("传输票据").text_sm().font_weight(FontWeight::SEMIBOLD))
+        .child(
+            text(move || format!("1. {}", tr(snapshot, "receiver.ticketLabel")))
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+        .child(ticket_input(ticket, snapshot))
+        .child(action_button(
+            snapshot,
+            "receiver.pasteFromClipboard",
+            "paste_ticket",
+            move || snapshot.with(|s| s.busy),
+        ))
+        .child(
+            text(move || format!("2. {}", tr(snapshot, "receiver.saveToFolder")))
+                .font_weight(FontWeight::SEMIBOLD),
+        )
         .child(
             input()
-                .value(ticket)
-                .on_change(move |value: &str| {
-                    ticket.set(value.to_owned());
-                    host_post(
-                        "nsh.action",
-                        serde_json::json!({"action": "set_ticket", "value": value}),
-                    );
-                })
-                .placeholder("例如 7g4m-2q8k-…")
-                .auto_correct(false)
-                .auto_capitalize(AutoCapitalize::None)
+                .test_id("save-path")
+                .label(move || tr(snapshot, "receiver.saveToFolder"))
+                .value(move || snapshot.with(|s| s.save_path.clone()))
+                .readonly(true)
+                .w_full()
+                .h(px(42.0))
                 .px_3()
-                .py_3()
-                .border_1()
-                .border_color(INPUT)
+                .py_2()
                 .rounded_lg()
+                .bg(INPUT)
+                .text_sm()
                 .text_color(FOREGROUND),
         )
+        .child(action_button(
+            snapshot,
+            "browse",
+            "choose_save",
+            move || snapshot.with(|s| s.busy),
+        ))
         .child(
-            button()
-                .disabled(move || ticket.with(|value| value.trim().len() < 8))
-                .on_press(|| {
-                    host_post("nsh.action", serde_json::json!({"action": "start_receive"}))
-                })
-                .py_3()
-                .rounded_lg()
-                .border_1()
-                .border_color(ACCENT)
-                .child(text("开始接收").text_color(ACCENT)),
+            text(move || format!("3. {}", tr(snapshot, "receiver.startReceiving")))
+                .font_weight(FontWeight::SEMIBOLD),
         )
-        .child(
-            button()
-                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "choose_save"})))
-                .py_2()
-                .child(text("选择保存目录").text_color(ACCENT)),
-        )
-        .child(
-            text(move || {
-                let error = snapshot.with(|value| value.error.clone());
-                if !error.is_empty() {
-                    error
-                } else {
-                    snapshot.with(|value| value.status.clone())
-                }
+        .child(receive_control(snapshot))
+        .child(receiver_help(snapshot))
+}
+
+fn ticket_input(ticket: Signal<InputDraft>, snapshot: Signal<NshSnapshot>) -> impl IntoElement {
+    input()
+        .test_id("receive-ticket")
+        .label(move || tr(snapshot, "receiver.ticketLabel"))
+        .value(move || ticket.with(|draft| draft.value.clone()))
+        .on_change(move |value: &str| {
+            let request_id = post("set_ticket", Some(value));
+            ticket.update(|draft| draft.edit(value, request_id));
+        })
+        .readonly(move || snapshot.with(|s| s.busy))
+        .placeholder(move || tr(snapshot, "receiver.pasteTicket"))
+        .auto_correct(false)
+        .auto_capitalize(AutoCapitalize::None)
+        .multiline(true)
+        .scrollbar(true)
+        .w_full()
+        .h(px(88.0))
+        .p_3()
+        .border_1()
+        .border_color(BORDER)
+        .rounded_lg()
+        .bg(INPUT)
+        .text_color(FOREGROUND)
+        .focus_visible(|style| style.border_color(ACCENT))
+}
+
+fn receive_control(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
+    button()
+        .test_id("receive-primary")
+        .accessibility_label(move || Some(tr(snapshot, receive_button_key(&snapshot.get())).into()))
+        .disabled(move || {
+            snapshot.with(|s| {
+                !(s.can_start_receive || s.can_retry_receive || can_stop(s, "stop_receive"))
             })
-            .text_xs()
-            .text_color(MUTED),
+        })
+        .on_press(move || {
+            if snapshot.with(|s| {
+                !(s.can_start_receive || s.can_retry_receive || can_stop(s, "stop_receive"))
+            }) {
+                return;
+            }
+            let action = snapshot.with(|s| {
+                if can_stop(s, "stop_receive") {
+                    "stop_receive"
+                } else if s.can_retry_receive {
+                    "retry_receive"
+                } else {
+                    "start_receive"
+                }
+            });
+            post(action, None);
+        })
+        .w_full()
+        .py_3()
+        .px_3()
+        .rounded_lg()
+        .bg(ACCENT)
+        .border_2()
+        .border_color(ACCENT)
+        .disabled_style(|style| style.opacity(0.45))
+        .focus_visible(|style| style.border_color(FOREGROUND))
+        .child(
+            text(move || tr(snapshot, receive_button_key(&snapshot.get())))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(ACCENT_FOREGROUND),
         )
+}
+
+fn receive_button_key(snapshot: &NshSnapshot) -> &'static str {
+    if snapshot.receive_phase == "stopping" {
+        "state.stopping"
+    } else if can_stop(snapshot, "stop_receive") {
+        "receiver.stopReceiving"
+    } else if snapshot.can_retry_receive {
+        "transfer.tryAgain"
+    } else {
+        "receiver.startReceiving"
+    }
+}
+
+fn receiver_help(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
+    let open = signal(false);
+    view()
+        .gap_3()
+        .child(
+            button()
+                .test_id("receiver-help")
+                .accessibility_label(move || Some(tr(snapshot, "receiver.howToReceive").into()))
+                .selected(open)
+                .on_press(move || open.update(|value| *value = !*value))
+                .py_2()
+                .focus_visible(|style| style.bg(SELECTED))
+                .child(
+                    text(move || tr(snapshot, "receiver.howToReceive"))
+                        .text_sm()
+                        .text_color(MUTED),
+                ),
+        )
+        .child(when(
+            move || open.get(),
+            move || {
+                view().gap_2().children(
+                    [
+                        "receiver.instruction1",
+                        "receiver.instruction2",
+                        "receiver.instruction3",
+                        "receiver.instruction4",
+                        "receiver.instruction5",
+                    ]
+                    .map(|key| text(move || tr(snapshot, key)).text_sm().text_color(MUTED)),
+                )
+            },
+        ))
 }
 
 fn active_transfers(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
     view()
-        .gap_4()
+        .gap_3()
         .child(
-            text("活动传输")
-                .text_2xl()
+            text(move || tr(snapshot, "transfer.progress"))
+                .text_lg()
                 .font_weight(FontWeight::SEMIBOLD),
         )
-        .child(live_transfer_row(snapshot))
+        .child(when(
+            move || snapshot.with(|s| s.active_transfers.is_empty()),
+            move || {
+                text(move || tr(snapshot, "workspace.emptyActive"))
+                    .text_sm()
+                    .text_color(MUTED)
+            },
+        ))
+        .child(each(
+            move || snapshot.with(|s| s.active_transfers.clone()),
+            |transfer| transfer.action.clone(),
+            move |transfer, _| transfer_card(transfer, snapshot),
+        ))
 }
 
-fn live_transfer_row(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .gap_4()
-        .py_4()
-        .border_t_1()
-        .border_color(BORDER)
+fn transfer_card(
+    transfer: ReadSignal<NshTransferSnapshot>,
+    snapshot: Signal<NshSnapshot>,
+) -> impl IntoElement {
+    card()
         .child(
-            view()
-                .w(px(56.0))
-                .h(px(56.0))
-                .items_center()
-                .justify_center()
-                .rounded_lg()
-                .bg(SELECTED)
-                .child(text("LIVE").text_xs()),
+            text(move || transfer.with(|t| format!("{} · {}", t.direction, t.name)))
+                .test_id("active-transfer-name")
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD),
         )
         .child(
-            view()
-                .flex_1()
-                .gap_1()
-                .child(text(move || {
-                    let selected = snapshot.with(|value| value.selected_name.clone());
-                    if selected.is_empty() {
-                        "等待新的传输".to_owned()
-                    } else {
-                        selected
-                    }
-                }))
-                .child(
-                    text(move || snapshot.with(|value| value.status.clone()))
-                        .text_sm()
-                        .text_color(MUTED),
-                )
-                .child(
-                    text(move || {
-                        let (processed, total) =
-                            snapshot.with(|value| (value.processed, value.total));
-                        processed
-                            .saturating_mul(100)
-                            .checked_div(total)
-                            .map_or_else(|| "0%".to_owned(), |percentage| format!("{percentage}%"))
-                    })
-                    .text_xs()
-                    .text_color(ACCENT),
-                ),
+            text(move || transfer.with(|t| t.status.clone()))
+                .text_sm()
+                .text_color(ACCENT),
         )
         .child(
-            text(move || {
-                snapshot.with(|value| {
-                    if !value.send_phase.is_empty() {
-                        value.send_phase.clone()
-                    } else {
-                        value.receive_phase.clone()
-                    }
-                })
-            })
-            .text_sm()
-            .text_color(ACCENT),
+            view().h(px(6.0)).w_full().rounded_full().bg(INPUT).child(
+                view()
+                    .h_full()
+                    .w(move || relative(transfer.with(|t| t.percentage.min(100)) as f32 / 100.0))
+                    .rounded_full()
+                    .bg(ACCENT),
+            ),
         )
         .child(
-            button()
-                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "stop"})))
-                .py_2()
-                .border_1()
-                .border_color(BORDER)
-                .child(text("停止").text_color(MUTED)),
-        )
-}
-
-pub(super) fn activity(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
-    view()
-        .gap_6()
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    text("活动记录")
-                        .text_4xl()
-                        .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child(
-                    button()
-                        .on_press(|| {
-                            host_post("nsh.action", serde_json::json!({"action": "clear_history"}))
-                        })
-                        .py_2()
-                        .child(text("清除已完成").text_color(ACCENT)),
-                ),
-        )
-        .child(text("最近的传输结果").text_base().text_color(MUTED))
-        .child(
-            text(move || {
-                let entries = snapshot.with(|value| value.recent_history.clone());
-                if entries.is_empty() {
-                    "暂无已完成传输".to_owned()
-                } else {
-                    entries.join("\n")
-                }
-            })
-            .text_base()
-            .text_color(FOREGROUND),
+            text(move || transfer.with(|t| format!("{}% · {}", t.percentage.min(100), t.size)))
+                .text_sm()
+                .text_color(FOREGROUND),
         )
         .child(
-            button()
-                .on_press(|| host_post("nsh.action", serde_json::json!({"action": "diagnostics"})))
-                .py_2()
-                .child(text("查看诊断").text_color(ACCENT)),
-        )
-        .child(
-            text(move || snapshot.with(|value| value.diagnostics.clone()))
+            text(move || transfer.with(|t| t.detail.clone()))
                 .text_xs()
                 .text_color(MUTED),
         )
         .child(
-            text(move || snapshot.with(|value| value.latest_history_detail.clone()))
-                .text_sm()
-                .text_color(MUTED),
+            button()
+                .test_id("stop-active-transfer")
+                .disabled(move || !transfer.with(|t| t.can_stop))
+                .accessibility_label(move || {
+                    Some(
+                        tr(
+                            snapshot,
+                            if transfer.with(|t| t.action == "stop_send") {
+                                "sender.stopSharing"
+                            } else {
+                                "receiver.stopReceiving"
+                            },
+                        )
+                        .into(),
+                    )
+                })
+                .on_press(move || {
+                    if !transfer.with(|t| t.can_stop) {
+                        return;
+                    }
+                    post(&transfer.with(|t| t.action.clone()), None);
+                })
+                .py_2()
+                .px_3()
+                .border_1()
+                .border_color(BORDER)
+                .rounded_lg()
+                .disabled_style(|style| style.opacity(0.45))
+                .focus_visible(|style| style.border_color(ACCENT))
+                .child(
+                    text(move || {
+                        tr(
+                            snapshot,
+                            if transfer.with(|t| t.action == "stop_send") {
+                                "sender.stopSharing"
+                            } else {
+                                "receiver.stopReceiving"
+                            },
+                        )
+                    })
+                    .text_sm(),
+                ),
         )
 }
 
-pub(super) fn settings(
-    clipboard: Signal<bool>,
-    recovery: Signal<bool>,
-    relay: Signal<bool>,
-    snapshot: Signal<NshSnapshot>,
-) -> impl IntoElement {
-    view()
-        .max_w(px(720.0))
-        .gap_5()
+fn completion(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
+    card()
+        .child(section_title(snapshot, "workspace.result"))
         .child(
-            text("传输设置")
-                .text_4xl()
-                .font_weight(FontWeight::SEMIBOLD),
+            text(move || snapshot.with(|s| s.completed_name.clone()))
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .selectable(true),
         )
-        .child(setting_row(
-            "复制票据到剪贴板",
-            clipboard,
-            "copy_ticket",
-            false,
-        ))
-        .child(setting_row(
-            "保留可恢复缓存",
-            recovery,
-            "toggle_recovery",
-            true,
-        ))
-        .child(setting_row("允许 Relay 回退", relay, "toggle_relay", true))
-        .child(
-            text(move || snapshot.with(|value| value.status.clone()))
-                .text_sm()
-                .text_color(MUTED),
-        )
-}
-
-fn setting_row(
-    label: &'static str,
-    value: Signal<bool>,
-    action: &'static str,
-    toggle: bool,
-) -> impl IntoElement {
-    button()
-        .on_press(move || {
-            host_post("nsh.action", serde_json::json!({"action": action}));
-            if toggle {
-                value.update(|current| *current = !*current);
-            }
-        })
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .w_full()
-        .py_4()
-        .border_b_1()
-        .border_color(BORDER)
-        .child(text(label))
         .child(
             text(move || {
-                if value.get() {
-                    "已启用"
-                } else {
-                    "已停用"
-                }
+                snapshot.with(|s| format!("{} · {}", s.completed_size, s.completed_detail))
             })
             .text_sm()
-            .text_color(ACCENT),
+            .text_color(MUTED),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_3()
+                .child(action_button(
+                    snapshot,
+                    "receiver.openFolder",
+                    "reveal_completed",
+                    move || snapshot.with(|s| !s.can_reveal),
+                ))
+                .child(action_button(
+                    snapshot,
+                    "transfer.newTransfer",
+                    "new_transfer",
+                    move || snapshot.with(|s| !s.can_reset),
+                )),
         )
 }

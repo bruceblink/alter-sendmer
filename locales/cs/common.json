@@ -100,5 +100,15 @@
     "receiveFailedDesc": "Nepodařilo se přijmout soubor",
     "openFolderFailed": "Otevření složky selhalo",
     "openFolderFailedDesc": "Nepodařilo se otevřít složku pro stahování"
+  },
+  "workspace": {
+    "title": "Pracovní prostor přenosů",
+    "trustNotice": "Sdílejte lístky pouze s důvěryhodnými lidmi. Každý, kdo má lístek, může požádat o soubory.",
+    "emptyActive": "Žádné aktivní přenosy",
+    "result": "Výsledek přenosu",
+    "details": "Podrobnosti",
+    "clearHistoryPrompt": "Vymazat místní historii přenosů? Vaše soubory zůstanou zachovány.",
+    "keepHistory": "Ponechat historii",
+    "installUpdate": "Nainstalovat aktualizaci"
   }
 }

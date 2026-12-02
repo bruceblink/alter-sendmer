@@ -59,10 +59,6 @@ use app_events::pump_events;
 #[path = "app_window_view.rs"]
 mod app_window_view;
 
-#[expect(
-    dead_code,
-    reason = "Persistence helpers cover the compatibility schema during migration."
-)]
 #[path = "app_persistence.rs"]
 mod app_persistence;
 use app_persistence::*;
@@ -78,7 +74,10 @@ mod app_tests;
 pub struct AlterSendmeApp {
     pub(crate) nsh_view: gpui_kit::Entity<AppView>,
     nsh_events: NshEventSink,
+    nsh_last_snapshot: std::cell::RefCell<Option<serde_json::Value>>,
+    nsh_last_request_id: u64,
     locale: Locale,
+    theme: Theme,
     send_phase: TransferPhase,
     receive_phase: TransferPhase,
     selected_path: Option<PathBuf>,
@@ -89,6 +88,7 @@ pub struct AlterSendmeApp {
     save_path: PathBuf,
     send_result: Option<SendHandle>,
     send_abort: Option<tokio::task::AbortHandle>,
+    send_cleanup_done: Option<tokio::sync::oneshot::Receiver<()>>,
     receive_cancel: Option<tokio::sync::watch::Sender<bool>>,
     receive_done: Option<tokio::sync::oneshot::Receiver<()>>,
     receive_task_generation: Option<u64>,
@@ -150,7 +150,10 @@ impl AlterSendmeApp {
         let app = Self {
             nsh_view,
             nsh_events,
+            nsh_last_snapshot: std::cell::RefCell::new(None),
+            nsh_last_request_id: 0,
             locale: load_locale(),
+            theme: load_theme(),
             send_phase: TransferPhase::Idle,
             receive_phase: TransferPhase::Idle,
             selected_path: None,
@@ -161,6 +164,7 @@ impl AlterSendmeApp {
             save_path,
             send_result: None,
             send_abort: None,
+            send_cleanup_done: None,
             receive_cancel: None,
             receive_done: None,
             receive_task_generation: None,
@@ -213,6 +217,14 @@ impl AlterSendmeApp {
         cx.defer_in(window, |app, _, cx| app.check_for_updates(false, cx));
         app.publish_nsh_state();
         app
+    }
+}
+
+pub(crate) fn initial_appearance() -> nsh_platform_gpui::Appearance {
+    match load_theme() {
+        Theme::System => nsh_platform_gpui::Appearance::System,
+        Theme::Dark => nsh_platform_gpui::Appearance::Dark,
+        Theme::Light => nsh_platform_gpui::Appearance::Light,
     }
 }
 

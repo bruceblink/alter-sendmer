@@ -114,6 +114,9 @@ impl AlterSendmeApp {
     /// Replaces the selected ticket text only when the resulting UTF-8 byte length stays within
     /// the input limit; rejected edits leave the existing value intact and show a recoverable error.
     fn replace_ticket(&mut self, range: Option<Range<usize>>, text: &str) {
+        if self.is_transfer_busy() || self.update_installing {
+            return;
+        }
         let range = range
             .map(|range| utf16_to_byte_range(&self.ticket_input, range))
             .unwrap_or_else(|| self.ticket_selection.clone());
@@ -146,6 +149,9 @@ impl AlterSendmeApp {
 
     /// Applies one numeric upload-rate edit and persists only a valid, representable value.
     pub(crate) fn replace_upload_rate(&mut self, range: Option<Range<usize>>, text: &str) {
+        if self.is_transfer_busy() || self.update_installing {
+            return;
+        }
         let range = range
             .map(|range| utf16_to_byte_range(&self.upload_rate_input, range))
             .unwrap_or_else(|| self.upload_rate_selection.clone());
