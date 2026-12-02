@@ -251,6 +251,11 @@ fn real_component_mount_requests_state_and_delivers_host_actions() {
     assert_eq!(actions[0]["action"], "request_state");
     assert!(actions[0]["request_id"].as_u64().unwrap() > 0);
     ui.send(&ready());
+    ui.press("choose-source");
+    assert!(
+        ui.take_actions().is_empty(),
+        "opening the source menu is a local action"
+    );
     ui.press("choose_folder");
     assert_eq!(ui.take_actions()[0]["action"], "choose_folder");
     ui.press("nav-settings");
@@ -290,6 +295,11 @@ fn busy_controls_block_new_work_but_stop_targets_the_active_role() {
     let mut ui = Workspace::new(1024.0, 720.0);
     ui.take_actions();
     let mut state = ready();
+    state.selected_name = "outgoing.tar".into();
+    ui.send(&state);
+    ui.press("choose-source");
+    ui.press("receive-options");
+    assert!(ui.take_actions().is_empty());
     state.busy = true;
     state.receive_phase = "transporting".into();
     state.active_transfers.push(NshTransferSnapshot {
@@ -304,9 +314,11 @@ fn busy_controls_block_new_work_but_stop_targets_the_active_role() {
     });
     ui.send(&state);
     for id in [
+        "choose-source",
         "choose_send",
         "choose_folder",
         "paste_ticket",
+        "import_ticket",
         "choose_save",
         "send-primary",
     ] {
@@ -410,6 +422,7 @@ fn all_locales_mount_at_minimum_width_and_keep_primary_controls_reachable() {
         assert_eq!(ui.node("receive-ticket").value, state.receive_ticket);
     }
     ui.press("nav-settings");
+    ui.press("settings-more");
     for id in ["language-select", "theme-select", "upload-rate"] {
         ui.assert_inside_width(id, 760.0);
     }

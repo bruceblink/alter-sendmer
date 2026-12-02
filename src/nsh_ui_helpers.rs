@@ -57,8 +57,9 @@ pub(super) fn tr(snapshot: Signal<NshSnapshot>, key: &'static str) -> String {
 
 pub(super) fn section_title(snapshot: Signal<NshSnapshot>, key: &'static str) -> impl IntoElement {
     text(move || tr(snapshot, key))
-        .text_2xl()
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(16.32))
+        .line_height(px(24.48))
+        .font_weight(FontWeight::BOLD)
 }
 
 pub(super) fn card() -> View {
@@ -66,11 +67,145 @@ pub(super) fn card() -> View {
         .w_full()
         .min_w(px(0.0))
         .gap_4()
-        .p_5()
-        .rounded_2xl()
+        .p(px(25.6))
+        .rounded(px(16.0))
         .border_1()
         .border_color(BORDER)
         .bg(CARD)
+}
+
+pub(super) fn navigate(screen: Signal<Screen>, target: Screen, scroll: ElementRef) {
+    screen.set(target);
+    scroll.scroll_to_offset(px(0.0), false);
+}
+
+pub(super) fn eyebrow(
+    snapshot: Signal<NshSnapshot>,
+    key: &'static str,
+    accent: bool,
+) -> impl IntoElement {
+    text(move || tr(snapshot, key))
+        .text_size(px(10.72))
+        .line_height(px(12.864))
+        .font_weight(FontWeight::BOLD)
+        .letter_spacing(px(1.5))
+        .text_color(if accent { ACCENT } else { QUIET })
+}
+
+pub(super) fn status_dot() -> View {
+    view()
+        .size(px(7.2))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(ACCENT_STRONG)
+        .shadow([BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(0.0),
+            blur: px(0.0),
+            spread: px(3.84),
+            color: rgba(0x37c8931f).into(),
+            inset: false,
+        }])
+}
+
+pub(super) fn transport_badge(
+    snapshot: Signal<NshSnapshot>,
+    key: &'static str,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .flex_shrink_0()
+        .px(px(12.0))
+        .py(px(8.8))
+        .rounded_full()
+        .border_1()
+        .border_color(BORDER)
+        .child(status_dot())
+        .child(
+            text(move || tr(snapshot, key))
+                .text_size(px(11.68))
+                .line_height(px(17.52))
+                .text_color(MUTED),
+        )
+}
+
+pub(super) fn page_heading(
+    snapshot: Signal<NshSnapshot>,
+    viewport: Memo<f32>,
+    brow: &'static str,
+    title: &'static str,
+    description: &'static str,
+) -> View {
+    view()
+        .test_id("page-heading")
+        .flex_1()
+        .min_w(px(0.0))
+        .child(eyebrow(snapshot, brow, true))
+        .child(
+            text(move || tr(snapshot, title))
+                .test_id("page-title")
+                .mt(px(12.8))
+                .max_w(move || px(heading_size(viewport.get()) * 6.67))
+                .text_size(move || px(heading_size(viewport.get())))
+                .line_height(move || px(heading_size(viewport.get()) * 0.98))
+                .letter_spacing(move || px(heading_size(viewport.get()) * -0.055))
+                .font_weight(FontWeight::BOLD),
+        )
+        .child(
+            text(move || tr(snapshot, description))
+                .max_w(px(672.0))
+                .mt(px(19.2))
+                .text_size(px(15.68))
+                .line_height(px(23.52))
+                .text_color(MUTED),
+        )
+}
+
+fn heading_size(width: f32) -> f32 {
+    (23.2 + 0.024 * width).clamp(35.2, 58.4)
+}
+
+pub(super) fn panel_heading(
+    snapshot: Signal<NshSnapshot>,
+    symbol: &'static str,
+    title: &'static str,
+    description: &'static str,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_start()
+        .gap(px(13.6))
+        .child(
+            view()
+                .size(px(39.2))
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded(px(12.0))
+                .border_1()
+                .border_color(ACCENT.opacity(0.55))
+                .child(text(symbol).text_size(px(19.2)).text_color(ACCENT)),
+        )
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(
+                    text(move || tr(snapshot, title))
+                        .text_size(px(20.8))
+                        .line_height(px(31.2))
+                        .font_weight(FontWeight::BOLD),
+                )
+                .child(
+                    text(move || tr(snapshot, description))
+                        .mt(px(5.6))
+                        .text_size(px(13.12))
+                        .line_height(px(19.68))
+                        .text_color(MUTED),
+                ),
+        )
 }
 
 pub(super) fn action_button(
@@ -89,14 +224,22 @@ pub(super) fn action_button(
             }
             post(action, None);
         })
-        .px_3()
-        .py_3()
-        .rounded_lg()
+        .min_h(px(44.0))
+        .items_center()
+        .justify_center()
+        .px(px(14.4))
+        .rounded(px(10.4))
         .border_1()
         .border_color(BORDER)
         .disabled_style(|style| style.opacity(0.45))
         .focus_visible(|style| style.border_color(ACCENT).bg(SELECTED))
-        .child(text(move || tr(snapshot, key)).text_sm().text_color(ACCENT))
+        .child(
+            text(move || tr(snapshot, key))
+                .text_size(px(13.12))
+                .line_height(px(19.68))
+                .font_weight(FontWeight::BOLD)
+                .text_color(ACCENT),
+        )
 }
 
 pub(super) fn can_stop(snapshot: &NshSnapshot, action: &str) -> bool {

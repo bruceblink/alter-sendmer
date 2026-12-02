@@ -64,13 +64,15 @@ export XDG_DATA_HOME="$profile/data"
 export XDG_CACHE_HOME="$profile/cache"
 export XDG_STATE_HOME="$profile/state"
 export XDG_RUNTIME_DIR="$profile/runtime"
-mkdir -p "$XDG_CONFIG_HOME/altersendme" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" \
+export ALTER_SENDMER_PROFILE_DIR="$profile/app"
+export ALTER_SENDMER_WINDOW_SIZE=1024x720
+mkdir -p "$ALTER_SENDMER_PROFILE_DIR/config" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" \
     "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$profile/Downloads"
 chmod 700 "$XDG_RUNTIME_DIR"
-# app_persistence uses ProjectDirs("com", "AlterSendme", "AlterSendme").
-# Its locale/theme readers compare the complete file, so do not append a newline.
-printf '%s' "$locale" > "$XDG_CONFIG_HOME/altersendme/locale"
-printf '%s' "$theme" > "$XDG_CONFIG_HOME/altersendme/theme"
+# Use the application-supported isolated profile, including downloads and recovery.
+# Locale/theme readers compare the complete file, so do not append a newline.
+printf '%s' "$locale" > "$ALTER_SENDMER_PROFILE_DIR/config/locale"
+printf '%s' "$theme" > "$ALTER_SENDMER_PROFILE_DIR/config/theme"
 printf 'XDG_DOWNLOAD_DIR="%s/Downloads"\n' "$profile" > "$XDG_CONFIG_HOME/user-dirs.dirs"
 
 shopt -s nullglob

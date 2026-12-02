@@ -1,4 +1,4 @@
-//! History, result details and support diagnostics from the host snapshot.
+//! Activity rows and support diagnostics projected from the host snapshot.
 
 use super::*;
 
@@ -8,92 +8,152 @@ struct HistoryRow {
     entry: NshHistorySnapshot,
 }
 
-pub(super) fn activity(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
-    let confirming_clear = signal(false);
+pub(super) fn activity(
+    snapshot: Signal<NshSnapshot>,
+    viewport: Memo<f32>,
+    selected: Signal<Option<String>>,
+) -> impl IntoElement {
+    let confirming = signal(false);
     view()
-        .gap_5()
-        .child(section_title(snapshot, "history.title"))
         .child(
-            button()
-                .test_id("clear-history-confirm")
-                .disabled(move || snapshot.with(|s| s.busy || s.history_entries.is_empty()))
-                .on_press(move || {
-                    if !snapshot.with(|s| s.busy || s.history_entries.is_empty()) {
-                        confirming_clear.set(true);
-                    }
-                })
-                .accessibility_label(move || Some(tr(snapshot, "history.clear").into()))
-                .py_2()
-                .px_3()
-                .rounded_lg()
-                .border_1()
-                .border_color(BORDER)
-                .disabled_style(|style| style.opacity(0.45))
-                .focus_visible(|style| style.border_color(ACCENT))
-                .child(
-                    text(move || tr(snapshot, "history.clear"))
-                        .text_sm()
-                        .text_color(MUTED),
-                ),
+            view()
+                .flex_row()
+                .items_end()
+                .gap(px(32.0))
+                .mb(px(48.0))
+                .child(page_heading(
+                    snapshot,
+                    viewport,
+                    "workspace.activityEyebrow",
+                    "history.title",
+                    "workspace.activityIntro",
+                ))
+                .child(clear_control(snapshot, confirming)),
         )
         .child(when(
-            move || confirming_clear.get(),
-            move || {
-                card()
-                    .child(text(move || tr(snapshot, "workspace.clearHistoryPrompt")).text_sm())
-                    .child(
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap_3()
-                            .child(
-                                button()
-                                    .test_id("clear_history")
-                                    .disabled(move || snapshot.with(|s| s.busy))
-                                    .on_press(move || {
-                                        if snapshot.with(|s| s.busy) {
-                                            return;
-                                        }
-                                        post("clear_history", None);
-                                        confirming_clear.set(false);
-                                    })
-                                    .px_3()
-                                    .py_3()
-                                    .rounded_lg()
-                                    .border_1()
-                                    .border_color(ERROR)
-                                    .child(
-                                        text(move || tr(snapshot, "history.clear"))
-                                            .text_color(ERROR),
-                                    ),
-                            )
-                            .child(
-                                button()
-                                    .on_press(move || confirming_clear.set(false))
-                                    .px_3()
-                                    .py_3()
-                                    .rounded_lg()
-                                    .border_1()
-                                    .border_color(BORDER)
-                                    .child(text(move || tr(snapshot, "workspace.keepHistory"))),
-                            ),
-                    )
-            },
+            move || confirming.get(),
+            move || clear_confirmation(snapshot, confirming, selected),
         ))
+        .child(
+            view()
+                .test_id("history-table")
+                .border_t_1()
+                .border_b_1()
+                .border_color(BORDER)
+                .child(history_header(snapshot))
+                .child(when(
+                    move || snapshot.with(|s| s.history_entries.is_empty()),
+                    move || {
+                        view().min_h(px(74.0)).justify_center().px_4().child(
+                            text(move || tr(snapshot, "history.empty"))
+                                .text_size(px(12.0))
+                                .text_color(QUIET),
+                        )
+                    },
+                ))
+                .child(each(
+                    move || snapshot.with(|s| history_rows(&s.history_entries)),
+                    |row| row.key.clone(),
+                    move |row, _| history_record(row, snapshot, selected),
+                )),
+        )
         .child(when(
-            move || snapshot.with(|s| s.history_entries.is_empty()),
-            move || {
-                text(move || tr(snapshot, "history.empty"))
-                    .text_base()
-                    .text_color(MUTED)
-            },
+            move || selected_entry(snapshot, selected).is_some(),
+            move || history_detail(snapshot, selected),
         ))
-        .child(each(
-            move || snapshot.with(|s| history_rows(&s.history_entries)),
-            |row| row.key.clone(),
-            move |row, _| history_card(row, snapshot),
-        ))
-        .child(diagnostics(snapshot))
+        .child(view().mt(px(40.0)).child(diagnostics(snapshot)))
+}
+
+fn clear_control(snapshot: Signal<NshSnapshot>, confirming: Signal<bool>) -> impl IntoElement {
+    button()
+        .test_id("clear-history-confirm")
+        .accessibility_label(move || Some(tr(snapshot, "history.clear").into()))
+        .disabled(move || snapshot.with(|s| s.busy || s.history_entries.is_empty()))
+        .on_press(move || {
+            if !snapshot.with(|s| s.busy || s.history_entries.is_empty()) {
+                confirming.set(true);
+            }
+        })
+        .min_h(px(44.0))
+        .items_center()
+        .justify_center()
+        .px(px(14.4))
+        .rounded(px(10.4))
+        .border_1()
+        .border_color(ACCENT_STRONG)
+        .disabled_style(|s| s.opacity(0.45))
+        .focus_visible(|s| s.bg(SELECTED))
+        .child(
+            text(move || tr(snapshot, "history.clear"))
+                .text_size(px(13.12))
+                .font_weight(FontWeight::BOLD)
+                .text_color(ACCENT),
+        )
+}
+
+fn clear_confirmation(
+    snapshot: Signal<NshSnapshot>,
+    confirming: Signal<bool>,
+    selected: Signal<Option<String>>,
+) -> impl IntoElement {
+    card()
+        .mb_5()
+        .child(text(move || tr(snapshot, "workspace.clearHistoryPrompt")).text_sm())
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    button()
+                        .test_id("clear_history")
+                        .accessibility_label(move || Some(tr(snapshot, "history.clear").into()))
+                        .disabled(move || snapshot.with(|s| s.busy))
+                        .on_press(move || {
+                            if snapshot.with(|s| s.busy) {
+                                return;
+                            }
+                            post("clear_history", None);
+                            selected.set(None);
+                            confirming.set(false);
+                        })
+                        .min_h(px(44.0))
+                        .items_center()
+                        .justify_center()
+                        .px_3()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(ERROR)
+                        .child(
+                            text(move || tr(snapshot, "history.clear"))
+                                .text_sm()
+                                .text_color(ERROR),
+                        ),
+                )
+                .child(
+                    button()
+                        .test_id("keep-history")
+                        .accessibility_label(move || {
+                            Some(tr(snapshot, "workspace.keepHistory").into())
+                        })
+                        .on_press(move || confirming.set(false))
+                        .min_h(px(44.0))
+                        .items_center()
+                        .justify_center()
+                        .px_3()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(BORDER)
+                        .child(text(move || tr(snapshot, "workspace.keepHistory")).text_sm()),
+                ),
+        )
+}
+
+pub(super) fn history_key(index: usize, entry: &NshHistorySnapshot) -> String {
+    format!(
+        "{}:{}:{}:{}:{}",
+        entry.timestamp, entry.direction, entry.name, entry.outcome, index
+    )
 }
 
 fn history_rows(entries: &[NshHistorySnapshot]) -> Vec<HistoryRow> {
@@ -101,63 +161,199 @@ fn history_rows(entries: &[NshHistorySnapshot]) -> Vec<HistoryRow> {
         .iter()
         .enumerate()
         .map(|(index, entry)| HistoryRow {
-            key: format!(
-                "{}:{}:{}:{}:{}",
-                entry.timestamp, entry.direction, entry.name, entry.outcome, index
-            ),
+            key: history_key(index, entry),
             entry: entry.clone(),
         })
         .collect()
 }
 
-fn history_card(row: ReadSignal<HistoryRow>, snapshot: Signal<NshSnapshot>) -> impl IntoElement {
-    let expanded = signal(false);
-    card()
+fn history_header(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap_4()
+        .min_h(px(42.0))
+        .px_4()
+        .border_b_1()
+        .border_color(BORDER)
+        .text_size(px(10.4))
+        .font_weight(FontWeight::BOLD)
+        .text_color(QUIET)
         .child(
-            text(move || row.with(|r| r.entry.name.clone()))
-                .text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .selectable(true),
+            text(move || tr(snapshot, "workspace.historyItem"))
+                .basis(px(0.0))
+                .flex_grow(1.7)
+                .min_w(px(192.0)),
         )
         .child(
-            text(move || {
-                row.with(|r| {
-                    format!(
-                        "{} · {} · {}",
-                        r.entry.direction, r.entry.outcome, r.entry.size
-                    )
-                })
+            text(move || tr(snapshot, "workspace.historyDirection"))
+                .basis(px(0.0))
+                .flex_grow(0.7)
+                .min_w(px(0.0)),
+        )
+        .child(
+            text(move || tr(snapshot, "workspace.historyState"))
+                .basis(px(0.0))
+                .flex_grow(0.8)
+                .min_w(px(0.0)),
+        )
+        .child(
+            text(move || tr(snapshot, "workspace.historyTime"))
+                .basis(px(0.0))
+                .flex_grow(1.0)
+                .min_w(px(0.0)),
+        )
+        .child(view().w(px(32.0)))
+}
+
+fn history_record(
+    row: ReadSignal<HistoryRow>,
+    snapshot: Signal<NshSnapshot>,
+    selected: Signal<Option<String>>,
+) -> impl IntoElement {
+    view().test_id("history-entry").child(
+        button()
+            .test_id("history-details")
+            .accessibility_label(move || Some(tr(snapshot, "workspace.details").into()))
+            .selected(move || {
+                selected.with(|key| key.as_deref() == Some(row.with(|r| r.key.clone()).as_str()))
             })
-            .text_sm()
-            .text_color(ACCENT),
-        )
+            .on_press(move || {
+                let key = row.with(|r| r.key.clone());
+                selected.update(|value| {
+                    if value.as_ref() == Some(&key) {
+                        *value = None;
+                    } else {
+                        *value = Some(key);
+                    }
+                });
+            })
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap_4()
+            .min_h(px(74.0))
+            .px_4()
+            .border_b_1()
+            .border_color(BORDER)
+            .text_size(px(12.0))
+            .text_color(MUTED)
+            .hover(|s| s.bg(CARD).text_color(FOREGROUND))
+            .focus_visible(|s| s.bg(SELECTED))
+            .child(
+                view()
+                    .basis(px(0.0))
+                    .flex_grow(1.7)
+                    .min_w(px(192.0))
+                    .child(
+                        text(move || row.with(|r| r.entry.name.clone()))
+                            .test_id("history-name")
+                            .number_of_lines(1)
+                            .font_weight(FontWeight::BOLD),
+                    )
+                    .child(
+                        text(move || row.with(|r| r.entry.size.clone()))
+                            .mt(px(2.4))
+                            .text_size(px(11.2))
+                            .text_color(QUIET),
+                    ),
+            )
+            .child(
+                text(move || row.with(|r| r.entry.direction.clone()))
+                    .basis(px(0.0))
+                    .flex_grow(0.7)
+                    .min_w(px(0.0)),
+            )
+            .child(
+                text(move || row.with(|r| r.entry.outcome.clone()))
+                    .test_id("history-status")
+                    .basis(px(0.0))
+                    .flex_grow(0.8)
+                    .min_w(px(0.0))
+                    .text_color(ACCENT),
+            )
+            .child(
+                text(move || row.with(|r| r.entry.timestamp.clone()))
+                    .test_id("history-timestamp")
+                    .basis(px(0.0))
+                    .flex_grow(1.0)
+                    .min_w(px(0.0))
+                    .number_of_lines(2),
+            )
+            .child(text("→").w(px(32.0))),
+    )
+}
+
+fn selected_entry(
+    snapshot: Signal<NshSnapshot>,
+    selected: Signal<Option<String>>,
+) -> Option<NshHistorySnapshot> {
+    let key = selected.get()?;
+    snapshot.with(|s| {
+        s.history_entries
+            .iter()
+            .enumerate()
+            .find(|(index, entry)| history_key(*index, entry) == key)
+            .map(|(_, entry)| entry.clone())
+    })
+}
+
+fn history_detail(
+    snapshot: Signal<NshSnapshot>,
+    selected: Signal<Option<String>>,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .mt(px(20.0))
+        .py(px(18.4))
+        .px(px(19.2))
+        .border_l(px(2.0))
+        .border_color(ACCENT)
+        .bg(CARD)
         .child(
-            text(move || row.with(|r| r.entry.timestamp.clone()))
-                .text_xs()
-                .text_color(MUTED),
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(eyebrow(snapshot, "workspace.details", false))
+                .child(
+                    text(move || {
+                        selected_entry(snapshot, selected)
+                            .map(|entry| entry.name)
+                            .unwrap_or_default()
+                    })
+                    .mt(px(5.6))
+                    .text_size(px(17.6))
+                    .font_weight(FontWeight::BOLD),
+                )
+                .child(
+                    text(move || {
+                        selected_entry(snapshot, selected)
+                            .map(|entry| format!("{} · {}", entry.timestamp, entry.detail))
+                            .unwrap_or_default()
+                    })
+                    .test_id("history-detail")
+                    .mt(px(4.0))
+                    .text_size(px(12.48))
+                    .text_color(MUTED)
+                    .selectable(true),
+                ),
         )
         .child(
             button()
-                .selected(expanded)
-                .on_press(move || expanded.update(|value| *value = !*value))
-                .accessibility_label(move || Some(tr(snapshot, "workspace.details").into()))
-                .py_2()
-                .focus_visible(|style| style.bg(SELECTED))
+                .test_id("history-collapse")
+                .accessibility_label(move || Some(tr(snapshot, "workspace.collapse").into()))
+                .on_press(move || selected.set(None))
+                .py_1()
+                .focus_visible(|s| s.bg(SELECTED))
                 .child(
-                    text(move || tr(snapshot, "workspace.details"))
-                        .text_sm()
+                    text(move || format!("{} ×", tr(snapshot, "workspace.collapse")))
+                        .text_size(px(12.0))
                         .text_color(ACCENT),
                 ),
         )
-        .child(when(
-            move || expanded.get(),
-            move || {
-                text(move || row.with(|r| r.entry.detail.clone()))
-                    .text_sm()
-                    .text_color(MUTED)
-                    .selectable(true)
-            },
-        ))
 }
 
 pub(super) fn diagnostics(snapshot: Signal<NshSnapshot>) -> impl IntoElement {

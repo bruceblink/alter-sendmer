@@ -6,6 +6,16 @@ use crate::nsh_bridge::{NshSettingOption, NshSettingSnapshot};
 impl AlterSendmeApp {
     pub(super) fn nsh_settings(&self) -> Vec<NshSettingSnapshot> {
         vec![
+            self.nsh_toggle(
+                "preferences.autoCopy",
+                "set_auto_copy",
+                self.preferences.auto_copy_ticket,
+                self.text(if self.preferences.auto_copy_ticket {
+                    "preferences.cacheOn"
+                } else {
+                    "preferences.cacheOff"
+                }),
+            ),
             self.nsh_option(
                 "preferences.relay",
                 "set_relay",
@@ -183,6 +193,23 @@ impl AlterSendmeApp {
         cx.notify();
         true
     }
+
+    pub(super) fn save_preferences(&mut self, cx: &mut Context<Self>) {
+        if self.is_transfer_busy() || self.update_installing {
+            return;
+        }
+        match try_persist_preferences(&self.preferences) {
+            Ok(()) => {
+                self.error = None;
+                self.status = self.text("preferences.saved");
+            }
+            Err(error) => {
+                self.status = self.text("preferences.saveFailed");
+                self.error = Some(format!("{}: {error}", self.status));
+            }
+        }
+        cx.notify();
+    }
 }
 
 /// Older configuration values remain visible until the user explicitly chooses a new preset.
@@ -200,6 +227,9 @@ fn preserve_current_option(options: &mut Vec<(String, String)>, selected: &str, 
 /// Validates every external selector value before mutating the adapter preferences.
 fn set_preference_value(preferences: &mut Preferences, action: &str, value: &str) -> bool {
     match action {
+        "set_auto_copy" if matches!(value, "true" | "false") => {
+            preferences.auto_copy_ticket = value == "true"
+        }
         "set_relay" if matches!(value, "default" | "disabled") => {
             preferences.relay = value.to_owned()
         }
@@ -253,6 +283,7 @@ mod tests {
         let mut preferences = default_preferences();
         let before = serde_json::to_value(&preferences).unwrap();
         for (action, value) in [
+            ("set_auto_copy", "yes"),
             ("set_relay", "https://untrusted"),
             ("set_retry", "-1"),
             ("set_chunk", "0"),
@@ -271,6 +302,18 @@ mod tests {
     #[test]
     fn explicit_selector_values_are_idempotent_and_preserve_unlimited() {
         let mut preferences = default_preferences();
+        assert!(set_preference_value(
+            &mut preferences,
+            "set_auto_copy",
+            "true"
+        ));
+        assert!(preferences.auto_copy_ticket);
+        assert!(set_preference_value(
+            &mut preferences,
+            "set_auto_copy",
+            "false"
+        ));
+        assert!(!preferences.auto_copy_ticket);
         assert!(set_preference_value(
             &mut preferences,
             "set_recovery",

@@ -31,6 +31,12 @@ public static class AlterSendmeUiCaptureNative {
     public static extern bool GetClientRect(IntPtr window, out Rect rect);
 
     [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+    [DllImport("user32.dll")]
     public static extern bool ClientToScreen(IntPtr window, ref Point point);
 
     [DllImport("user32.dll")]
@@ -79,6 +85,7 @@ public static class AlterSendmeUiCaptureNative {
     }
 }
 '@
+[void][AlterSendmeUiCaptureNative]::SetThreadDpiAwarenessContext([IntPtr](-4))
 
 $process = if ($ProcessId) {
     Get-Process -Id $ProcessId
@@ -125,6 +132,7 @@ function Get-WindowRoot {
 $catalog = Get-Content (Join-Path $root "locales/$LocaleCode/common.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 $fallbackCatalog = Get-Content (Join-Path $root 'locales/en/common.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $observations = [System.Collections.Generic.List[string]]::new()
+$screenshots = [System.Collections.Generic.List[object]]::new()
 
 function Localized([string]$Key) {
     foreach ($source in @($catalog, $fallbackCatalog)) {
@@ -304,8 +312,26 @@ function Save-WindowScreenshot([string]$Name) {
         if (-not (Test-ScreenshotContent $bitmap)) {
             throw "Window capture produced a blank surface: $Name"
         }
+        $client = New-Object AlterSendmeUiCaptureNative+Rect
+        $origin = New-Object AlterSendmeUiCaptureNative+Point
+        [void][AlterSendmeUiCaptureNative]::GetClientRect($window, [ref]$client)
+        [void][AlterSendmeUiCaptureNative]::ClientToScreen($window, [ref]$origin)
+        $crop = [Drawing.Rectangle]::new($origin.X - $rect.Left, $origin.Y - $rect.Top,
+            $client.Right - $client.Left, $client.Bottom - $client.Top)
+        $clientBitmap = $bitmap.Clone($crop, $bitmap.PixelFormat)
         $path = Join-Path $output $Name
-        $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+        try {
+            if (-not (Test-ScreenshotContent $clientBitmap)) { throw "Client capture produced a blank surface: $Name" }
+            $clientBitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+        } finally { $clientBitmap.Dispose() }
+        $screenshots.Add([ordered]@{
+            file = $Name; sha256 = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
+            method = "$method cropped to GetClientRect / ClientToScreen"
+            client = @{ width = $crop.Width; height = $crop.Height; screen_x = $origin.X; screen_y = $origin.Y }
+            crop_origin = @{ x = $crop.X; y = $crop.Y }
+            outer = @{ x = $rect.Left; y = $rect.Top; width = $width; height = $height }
+            dpi = [AlterSendmeUiCaptureNative]::GetDpiForWindow($window)
+        })
         $observations.Add("$Name captured with $method")
     } finally {
         $graphics.Dispose()
@@ -360,6 +386,10 @@ try {
         if (-not (Find-NamedControl 'receiver.ticketLabel').Current.HasKeyboardFocus) {
             throw 'Shift+Tab did not return focus to the ticket input.'
         }
+        # The compact composer exposes secondary actions through its native menu.
+        if ($null -eq (Find-VisibleElement (Localized 'receiver.pasteFromClipboard') 'paste_ticket')) {
+            Click-Named 'workspace.receiveOptions' 'receive-options'
+        }
         Set-TestClipboardText 'not-a-ticket'
         Click-Named 'receiver.pasteFromClipboard' 'paste_ticket'
         if ((Input-Value (Find-NamedControl 'receiver.ticketLabel')) -ne 'not-a-ticket') {
@@ -398,6 +428,7 @@ try {
         source_dirty = $dirty
         platform = [Environment]::OSVersion.VersionString
         locale = $LocaleCode
+        screenshots = @($screenshots)
         observations = @($observations)
         exclusions = @('Real transfer and cancellation', 'Other operating systems', 'High DPI', 'Installer and updater')
     } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $output 'capture-report.json') -Encoding UTF8

@@ -423,6 +423,8 @@ impl AlterSendmeApp {
         self.transfer_started_at = None;
         self.status = if sender_expired {
             self.status_text("sender.sessionExpired", "Sharing session expired")
+        } else if role == Role::Receiver {
+            self.status_text("receive_failed", "Receive failed")
         } else {
             self.status_text("transfer_failed", "Transfer failed")
         };

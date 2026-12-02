@@ -151,9 +151,6 @@ impl AlterSendmeApp {
         (phase.is_active() || cleaning).then(|| NshTransferSnapshot {
             name: name.unwrap_or_else(|| self.text("state.preparing")),
             direction: self.text(direction),
-            size: format_bytes(progress.total),
-            percentage: progress.percentage().round() as u8,
-            detail: progress.transfer_stats_label(),
             status: state_label(
                 if cleaning {
                     TransferPhase::Stopping
@@ -165,6 +162,7 @@ impl AlterSendmeApp {
             phase: diagnostic_phase_name(phase).to_owned(),
             action: action.to_owned(),
             can_stop: phase.is_active() && phase != TransferPhase::Stopping && !cleaning,
+            ..nsh_progress_snapshot(progress, self.locale)
         })
     }
 
@@ -213,6 +211,7 @@ impl AlterSendmeApp {
             "retry_send" => self.retry_send(cx),
             "set_ticket" => self.set_nsh_ticket(action.value.unwrap_or_default(), cx),
             "paste_ticket" => self.paste_ticket(cx),
+            "import_ticket" => self.import_ticket(cx),
             "start_receive" => self.begin_or_retry_receiving(cx),
             "retry_receive" => self.retry_receive(cx),
             "choose_save" => self.choose_save_path(cx),
@@ -240,6 +239,7 @@ impl AlterSendmeApp {
                 }
             }
             "sponsor" => self.open_sponsor_page(cx),
+            "save_preferences" => self.save_preferences(cx),
             _ => self.dispatch_nsh_preference(action, cx),
         }
     }
@@ -296,14 +296,27 @@ impl AlterSendmeApp {
             self.ticket_input = value;
             self.ticket_selection = self.ticket_input.len()..self.ticket_input.len();
             self.error = None;
-            if receive_edit_resets_phase(self.receive_phase) {
-                self.generation += 1;
-                self.receive_phase = TransferPhase::Idle;
-                self.receiver_event_state = EventSessionState::default();
-                self.clear_completion();
-            }
+            self.reset_receive_after_edit();
         }
         cx.notify();
+    }
+
+    /// A changed receive input starts a fresh display, while core recovery remains untouched.
+    pub(crate) fn reset_receive_after_edit(&mut self) {
+        if reset_receive_edit_state(
+            &mut self.receive_phase,
+            &mut self.receive_progress,
+            &mut self.receive_files,
+        ) {
+            self.generation += 1;
+            self.receiver_event_state = EventSessionState::default();
+            self.clear_completion();
+            self.status = self.text("ready");
+        }
+    }
+
+    pub(crate) fn clear_receive_progress(&mut self) {
+        clear_receive_progress(&mut self.receive_progress, &mut self.receive_files);
     }
 
     pub(crate) fn start_nsh_command_pump(
@@ -336,8 +349,41 @@ fn receive_start_allowed(phase: TransferPhase, busy: bool, ticket: &str) -> bool
         && ticket.len() <= MAX_TICKET_LEN
 }
 
-pub(super) fn receive_edit_resets_phase(phase: TransferPhase) -> bool {
-    matches!(phase, TransferPhase::Completed | TransferPhase::Failed)
+fn reset_receive_edit_state(
+    phase: &mut TransferPhase,
+    progress: &mut Progress,
+    files: &mut Vec<String>,
+) -> bool {
+    if !matches!(*phase, TransferPhase::Completed | TransferPhase::Failed) {
+        return false;
+    }
+    *phase = TransferPhase::Idle;
+    clear_receive_progress(progress, files);
+    true
+}
+
+fn clear_receive_progress(progress: &mut Progress, files: &mut Vec<String>) {
+    *progress = Progress::default();
+    files.clear();
+}
+
+fn nsh_progress_snapshot(progress: &Progress, locale: Locale) -> NshTransferSnapshot {
+    let unit = locale
+        .lookup("transfer.files")
+        .or_else(|| Locale::English.lookup("transfer.files"))
+        .unwrap_or("files");
+    let files = progress.files_label(unit);
+    let mut detail = progress.transfer_stats_label();
+    if !files.is_empty() {
+        detail.push_str(" · ");
+        detail.push_str(&files);
+    }
+    NshTransferSnapshot {
+        size: format_bytes(progress.total),
+        percentage: progress.percentage().round() as u8,
+        detail,
+        ..Default::default()
+    }
 }
 
 fn transfer_resources_busy(
@@ -357,6 +403,7 @@ fn command_requires_idle(action: &str) -> bool {
             | "choose_save"
             | "set_ticket"
             | "paste_ticket"
+            | "import_ticket"
             | "start_send"
             | "retry_send"
             | "start_receive"
@@ -375,6 +422,8 @@ fn command_requires_idle(action: &str) -> bool {
             | "clear_upload_rate"
             | "install_update"
             | "set_relay"
+            | "set_auto_copy"
+            | "save_preferences"
             | "set_retry"
             | "set_chunk"
             | "set_max_receivers"

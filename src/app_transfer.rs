@@ -19,7 +19,6 @@ impl AlterSendmeApp {
         self.receive_phase = TransferPhase::Idle;
         self.clear_completion();
         self.error = None;
-        self.receive_progress = Progress::default();
         self.start_receiving(cx);
     }
 
@@ -57,6 +56,11 @@ impl AlterSendmeApp {
         {
             return;
         }
+        // Clear the previous attempt before validation, including failures before any core event.
+        self.clear_receive_progress();
+        self.generation += 1;
+        let generation = self.generation;
+        self.reset_event_state(Role::Receiver);
         let ticket = self.ticket_input.trim().to_owned();
         if ticket.is_empty() {
             self.error = Some(self.text("receiver.ticketPlaceholder"));
@@ -91,12 +95,8 @@ impl AlterSendmeApp {
             }
         };
         self.clear_completion();
-        self.receive_files.clear();
         self.send_phase = TransferPhase::Idle;
         self.send_progress = Progress::default();
-        self.generation += 1;
-        let generation = self.generation;
-        self.reset_event_state(Role::Receiver);
         self.receive_phase = TransferPhase::Connecting;
         self.receiver_help_open = false;
         self.transfer_started_at = Some(Instant::now());
@@ -345,10 +345,9 @@ impl AlterSendmeApp {
         self.send_phase = TransferPhase::Idle;
         self.receive_phase = TransferPhase::Idle;
         self.send_progress = Progress::default();
-        self.receive_progress = Progress::default();
+        self.clear_receive_progress();
         self.manifest_summary = None;
         self.recovery = RecoverySnapshot::default();
-        self.receive_files.clear();
         self.selected_path = None;
         self.ticket = None;
         self.ticket_input.clear();

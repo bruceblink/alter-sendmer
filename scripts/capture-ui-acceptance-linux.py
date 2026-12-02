@@ -18,6 +18,8 @@ import sys
 import time
 from datetime import datetime, timezone
 
+from native_x11 import client_geometry
+
 
 def run(*args: str, timeout: float = 8, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=check)
@@ -109,6 +111,11 @@ def capture_size(app: subprocess.Popen, window: str, output: Path, width: int, h
                     "file": screenshot.name,
                     "captured_at_utc": utc_now(),
                     "window_geometry": bounds,
+                    "client": client_geometry(window),
+                    "crop_origin": {"x": 0, "y": 0},
+                    "dpi": 96,
+                    "scale": os.environ.get("GPUI_X11_SCALE_FACTOR"),
+                    "capture_method": "Native X11 client drawable; no window decorations in this Xvfb session",
                     "sha256": sha256(screenshot),
                     "stable_pixel_samples": stable_samples + 1,
                     **observed,
@@ -151,7 +158,7 @@ def main() -> int:
         "platform": platform.platform(),
         "locale": locale,
         "theme": theme,
-        "profile": "Fresh temporary XDG config/data/cache/state/runtime directories; removed after exit",
+        "profile": "Fresh ALTER_SENDMER_PROFILE_DIR and XDG directories; removed after exit",
         "environment": {key: os.environ.get(key) for key in (
             "DISPLAY", "XDG_SESSION_TYPE", "VK_ICD_FILENAMES", "LIBGL_ALWAYS_SOFTWARE",
             "GALLIUM_DRIVER", "GPUI_X11_SCALE_FACTOR", "GDK_SCALE", "GDK_DPI_SCALE",

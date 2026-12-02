@@ -55,12 +55,15 @@ fn resource_commands_require_idle_but_stopping_and_readonly_actions_remain_avail
         "choose_save",
         "set_ticket",
         "paste_ticket",
+        "import_ticket",
         "start_send",
         "retry_send",
         "start_receive",
         "retry_receive",
         "new_transfer",
         "set_relay",
+        "set_auto_copy",
+        "save_preferences",
         "set_retry",
         "set_chunk",
         "set_max_receivers",
@@ -173,18 +176,93 @@ fn history_timestamps_are_readable_utc_and_preserve_unparseable_legacy_values() 
     }
 }
 
+fn previous_receive_progress() -> Progress {
+    Progress {
+        processed: 750_000,
+        total: 1_000_000,
+        speed: 500_000.0,
+        current_name: Some("previous-download.bin".into()),
+        completed_files: 2,
+        total_files: 3,
+    }
+}
+
+fn assert_empty_receive_snapshot(progress: &Progress, files: &[String]) {
+    let snapshot = nsh_progress_snapshot(progress, Locale::English);
+    assert_eq!(snapshot.percentage, 0);
+    assert_eq!(snapshot.size, "0 B");
+    assert_eq!(snapshot.detail, "0 B / 0 B · 0 B/s");
+    assert_eq!(progress.processed, 0);
+    assert_eq!(progress.total, 0);
+    assert!(progress.files_label("files").is_empty());
+    assert!(progress.current_name.is_none());
+    assert!(files.is_empty());
+}
+
 #[test]
-fn editing_a_completed_or_failed_receive_allows_a_new_ticket_without_resetting_it_again() {
-    for old_phase in [TransferPhase::Completed, TransferPhase::Failed] {
-        assert!(receive_edit_resets_phase(old_phase));
-        let phase = if receive_edit_resets_phase(old_phase) {
-            TransferPhase::Idle
-        } else {
-            old_phase
-        };
+fn editing_a_finished_receive_clears_the_next_attempts_visible_progress() {
+    for mut phase in [TransferPhase::Completed, TransferPhase::Failed] {
+        let mut progress = previous_receive_progress();
+        let mut files = vec!["previous-download.bin".to_owned()];
+        assert!(reset_receive_edit_state(
+            &mut phase,
+            &mut progress,
+            &mut files
+        ));
+        assert_eq!(phase, TransferPhase::Idle);
         assert!(receive_start_allowed(phase, false, "new-ticket"));
         assert!(!receive_start_allowed(phase, true, "new-ticket"));
+        assert_empty_receive_snapshot(&progress, &files);
     }
-    assert!(!receive_edit_resets_phase(TransferPhase::Transporting));
     assert!(!receive_start_allowed(TransferPhase::Idle, false, "  "));
+}
+
+#[test]
+fn a_new_attempt_clears_stale_progress_before_preflight_can_fail() {
+    // An idle phase alone is not evidence that another input path cleared the old counters.
+    let mut progress = previous_receive_progress();
+    let mut files = vec!["previous-download.bin".to_owned()];
+    clear_receive_progress(&mut progress, &mut files);
+    assert!(!ticket_is_valid("not-a-ticket"));
+    assert_empty_receive_snapshot(&progress, &files);
+}
+
+#[test]
+fn an_edit_does_not_clear_an_active_receives_visible_progress() {
+    for mut phase in [TransferPhase::Transporting, TransferPhase::Stopping] {
+        let original_phase = phase;
+        let mut progress = previous_receive_progress();
+        let before = nsh_progress_snapshot(&progress, Locale::English);
+        let mut files = vec!["previous-download.bin".to_owned()];
+        assert!(!reset_receive_edit_state(
+            &mut phase,
+            &mut progress,
+            &mut files
+        ));
+        assert_eq!(phase, original_phase);
+        assert_eq!(nsh_progress_snapshot(&progress, Locale::English), before);
+        assert_eq!(files, vec!["previous-download.bin".to_owned()]);
+    }
+}
+
+#[test]
+fn active_progress_snapshot_includes_existing_file_counts_in_every_locale() {
+    let progress = Progress {
+        completed_files: 0,
+        total_files: 3,
+        ..previous_receive_progress()
+    };
+    for locale in Locale::all() {
+        let snapshot = nsh_progress_snapshot(&progress, *locale);
+        let unit = locale
+            .lookup("transfer.files")
+            .expect("translated file unit");
+        assert!(snapshot.detail.ends_with(&format!(" · 0/3 {unit}")));
+        assert!(
+            snapshot
+                .detail
+                .starts_with(&progress.transfer_stats_label())
+        );
+        assert_eq!(snapshot.percentage, 75);
+    }
 }

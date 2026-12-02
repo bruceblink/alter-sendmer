@@ -134,7 +134,7 @@ impl Locale {
             "receive_failed" => "errors.receiveFailed",
             "transfer_completed" => "sender.transferCompleted",
             "transfer_failed" => "errors.sharingFailed",
-            "finalizing" => "transfer.complete",
+            "finalizing" => "state.finalizing",
             "open_folder" => "receiver.openFolder",
             "transfer_complete" => "transfer.complete",
             "failed" => "transfer.failed",

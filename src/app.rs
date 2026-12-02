@@ -49,6 +49,8 @@ mod app_actions;
 mod app_diagnostics;
 #[path = "app_events.rs"]
 mod app_events;
+#[path = "app_ticket_file.rs"]
+mod app_ticket_file;
 #[expect(
     dead_code,
     reason = "Transfer commands remain the compatibility backend for NSH."
@@ -61,6 +63,7 @@ mod app_window_view;
 
 #[path = "app_persistence.rs"]
 mod app_persistence;
+pub(crate) use app_persistence::prepare_profile;
 use app_persistence::*;
 #[path = "app_input.rs"]
 mod app_input;
@@ -137,9 +140,7 @@ impl AlterSendmeApp {
         nsh_commands: async_channel::Receiver<NshAction>,
     ) -> Self {
         let (event_sender, event_receiver) = async_channel::unbounded();
-        let save_path = directories::UserDirs::new()
-            .and_then(|dirs| dirs.download_dir().map(PathBuf::from))
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let save_path = default_save_path();
         let upload_rate_focus = cx.focus_handle();
         let preferences = load_preferences();
         let upload_rate_input = preferences

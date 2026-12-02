@@ -1,0 +1,326 @@
+"""Linux AT-SPI driver for real desktop acceptance in an isolated X11 session."""
+
+from __future__ import annotations
+
+from collections import deque
+import os
+from pathlib import Path
+import subprocess
+import time
+
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi, GLib  # noqa: E402
+
+from native_x11 import client_geometry
+
+
+def run(*args: str, timeout: float = 8, check: bool = True) -> str:
+    return subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=check).stdout.strip()
+
+
+class LinuxDriver:
+    def __init__(self, output: Path):
+        self.output = output
+        self.clipboard: subprocess.Popen | None = None
+        self.windows: dict[int, str] = {}
+        self.wm_log = (output / "openbox.log").open("wb")
+        self.wm = subprocess.Popen(["openbox", "--sm-disable"], stdout=self.wm_log, stderr=subprocess.STDOUT)
+        time.sleep(0.3)
+        if self.wm.poll() is not None:
+            self.wm_log.close()
+            raise RuntimeError("The private native acceptance window manager did not start")
+        try:
+            Atspi.init()
+            Atspi.set_timeout(1500, 1500)
+        except BaseException:
+            self.wm.terminate()
+            self.wm.wait(timeout=3)
+            self.wm_log.close()
+            raise
+
+    @staticmethod
+    def pump() -> None:
+        context = GLib.MainContext.default()
+        for _ in range(100):
+            if not context.pending():
+                break
+            context.iteration(False)
+
+    def roots(self, pid: int | None = None) -> list:
+        self.pump()
+        desktop = Atspi.get_desktop(0)
+        roots = []
+        for index in range(desktop.get_child_count()):
+            child = desktop.get_child_at_index(index)
+            if child is not None and (pid is None or child.get_process_id() == pid):
+                roots.append(child)
+        return roots
+
+    @staticmethod
+    def elements(roots) -> list:
+        result, pending = [], deque(roots)
+        while pending and len(result) < 3000:
+            element = pending.popleft()
+            if element is None:
+                continue
+            result.append(element)
+            try:
+                for index in range(element.get_child_count()):
+                    pending.append(element.get_child_at_index(index))
+            except GLib.Error:
+                continue
+        return result
+
+    @staticmethod
+    def summary(element) -> dict:
+        states = element.get_state_set()
+        roles = {
+            "push button": "Button", "button": "Button", "text": "Edit", "entry": "Edit",
+            "password text": "Edit", "label": "Text", "static": "Text",
+            "combo box": "ComboBox", "check box": "CheckBox", "toggle button": "CheckBox",
+        }
+        role = element.get_role_name()
+        return {
+            "name": element.get_name() or "", "id": element.get_accessible_id() or "",
+            "role": roles.get(role, role), "native_role": role,
+            "enabled": states.contains(Atspi.StateType.ENABLED),
+            "offscreen": not states.contains(Atspi.StateType.SHOWING),
+            "focused": states.contains(Atspi.StateType.FOCUSED),
+            "checked": states.contains(Atspi.StateType.CHECKED),
+        }
+
+    def find_in(self, roots, match: dict):
+        matches = []
+        for element in self.elements(roots):
+            try:
+                data = self.summary(element)
+                if data["offscreen"]:
+                    continue
+                if match.get("role") and match["role"] != data["role"]:
+                    continue
+                if match.get("name") and match["name"] != data["name"]:
+                    continue
+                if match.get("contains") and match["contains"] not in data["name"]:
+                    continue
+                if match.get("control"):
+                    action = element.get_action_iface()
+                    if action is None or action.get_n_actions() == 0:
+                        continue
+                if match.get("id") == data["id"] and match.get("id") or match.get("name") or match.get("contains"):
+                    matches.append(element)
+            except GLib.Error:
+                continue
+        identified = [item for item in matches if match.get("id") and item.get_accessible_id() == match["id"]]
+        candidates = identified or matches
+        return candidates[match.get("occurrence", 0)] if candidates else None
+
+    def window(self, pid: int) -> str:
+        if pid not in self.windows:
+            candidates = run("xdotool", "search", "--onlyvisible", "--pid", str(pid), check=False)
+            for window in candidates.split():
+                if run("xdotool", "getwindowname", window, check=False) == "AlterSendmer":
+                    self.windows[pid] = window
+                    break
+        if pid not in self.windows:
+            raise RuntimeError("The native PID has no visible AlterSendmer X11 client")
+        return self.windows[pid]
+
+    def activate_window(self, pid: int) -> None:
+        run("xdotool", "windowactivate", "--sync", self.window(pid))
+
+    def scroll(self, pid: int, upward: bool) -> None:
+        bounds = client_geometry(self.window(pid))
+        self.activate_window(pid)
+        run("xdotool", "mousemove", str(bounds["screen_x"] + bounds["width"] * 3 // 4),
+            str(bounds["screen_y"] + bounds["height"] // 2))
+        run("xdotool", "click", "--repeat", "3", "--delay", "15", "4" if upward else "5")
+
+    def find(self, pid: int, match: dict, scroll: bool = True):
+        element = self.find_in(self.roots(pid), match)
+        if element is not None or not scroll:
+            return element
+        for _ in range(12):
+            self.scroll(pid, True)
+        for _ in range(36):
+            element = self.find_in(self.roots(pid), match)
+            if element is not None:
+                return element
+            self.scroll(pid, False)
+            time.sleep(0.06)
+        return None
+
+    def required(self, pid: int, match: dict, scroll: bool = True):
+        element = self.find(pid, match, scroll)
+        if element is None:
+            raise RuntimeError(f"Native AT-SPI control unavailable: {match}")
+        return element
+
+    def activate(self, pid: int, element) -> None:
+        if not self.summary(element)["enabled"]:
+            raise RuntimeError("The requested native control is disabled")
+        action = element.get_action_iface()
+        if action is not None:
+            count = action.get_n_actions()
+            preferred = [index for index in range(count) if action.get_action_name(index).lower() in ("click", "press", "activate", "toggle", "select")]
+            for index in preferred or list(range(count)):
+                if action.do_action(index):
+                    self.pump()
+                    return
+        component = element.get_component_iface()
+        if component is None or not component.grab_focus():
+            raise RuntimeError("The native control has neither an Action nor keyboard focus")
+        self.activate_window(pid)
+        run("xdotool", "key", "--clearmodifiers", "space")
+
+    @staticmethod
+    def value(element) -> str:
+        text = element.get_text_iface()
+        return text.get_text(0, -1) if text is not None else element.get_name() or ""
+
+    def set_text(self, pid: int, element, value: str) -> None:
+        self.activate_window(pid)
+        component = element.get_component_iface()
+        if component is None or not component.grab_focus():
+            raise RuntimeError("The native input did not accept focus")
+        editable = element.get_editable_text_iface()
+        if editable is not None and editable.set_text_contents(value):
+            return
+        self.clipboard_write(value)
+        run("xdotool", "key", "--clearmodifiers", "ctrl+a", "ctrl+v")
+
+    def clipboard_write(self, value: str) -> None:
+        if self.clipboard is not None and self.clipboard.poll() is None:
+            self.clipboard.terminate()
+            self.clipboard.wait(timeout=3)
+        self.clipboard = subprocess.Popen(
+            ["xclip", "-selection", "clipboard", "-quiet"], stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.clipboard.stdin.write(value.encode("utf-8"))
+        self.clipboard.stdin.close()
+
+    def dialog(self, pid: int, request: dict) -> dict:
+        deadline = time.monotonic() + 12
+        dialog = None
+        while time.monotonic() < deadline and dialog is None:
+            for element in self.elements(self.roots()):
+                try:
+                    if element.get_role() in (Atspi.Role.FILE_CHOOSER, Atspi.Role.DIALOG) and not self.summary(element)["offscreen"]:
+                        dialog = element
+                        break
+                except GLib.Error:
+                    continue
+            if dialog is None:
+                time.sleep(0.1)
+        if dialog is None:
+            raise RuntimeError("A real Linux file chooser did not appear on the private desktop")
+        title = dialog.get_name()
+        dialog.get_component_iface().grab_focus()
+        run("xdotool", "key", "--clearmodifiers", "ctrl+l")
+        time.sleep(0.15)
+        focused = next((item for item in self.elements([dialog]) if self.summary(item)["focused"]), None)
+        if focused is None or focused.get_editable_text_iface() is None:
+            raise RuntimeError("The native file chooser location field is unavailable")
+        if not focused.get_editable_text_iface().set_text_contents(str(Path(request["path"]).resolve())):
+            raise RuntimeError("The native file chooser rejected the fixture path")
+        if request["kind"] == "directory":
+            run("xdotool", "key", "--clearmodifiers", "Return")
+            time.sleep(0.3)
+        accept = None
+        for name in (request.get("accept", ""), "Open", "Select", "Select Folder", "Choose"):
+            accept = self.find_in([dialog], {"name": name, "role": "Button"})
+            if accept is not None:
+                break
+        if accept is None:
+            raise RuntimeError("The native file chooser acceptance button is unavailable")
+        action = accept.get_action_iface()
+        if action is None or not action.do_action(0):
+            raise RuntimeError("The native file chooser did not accept its button action")
+        return {"title": title, "kind": request["kind"], "mechanism": "Linux native file chooser / AT-SPI"}
+
+    def request(self, request: dict):
+        op, pid = request["op"], request.get("pid", 0)
+        if op == "clipboard_write":
+            self.clipboard_write(request["value"])
+            return True
+        if op == "clipboard_read":
+            return run("xclip", "-selection", "clipboard", "-o")
+        if op == "tree":
+            items = []
+            for element in self.elements(self.roots(pid)):
+                item = self.summary(element)
+                if len(item["name"]) > 100:
+                    item["name"] = "[long native text redacted]"
+                items.append(item)
+            return items
+        if op == "find":
+            element = self.find(pid, request["match"], request.get("scroll", False))
+            return self.summary(element) if element is not None else None
+        if op == "activate":
+            self.activate(pid, self.required(pid, request["match"]))
+        elif op == "value":
+            return self.value(self.required(pid, request["match"]))
+        elif op == "set_text":
+            self.set_text(pid, self.required(pid, request["match"]), request["value"])
+        elif op == "keys":
+            self.activate_window(pid)
+            if request.get("match"):
+                self.required(pid, request["match"]).get_component_iface().grab_focus()
+            run("xdotool", "key", "--clearmodifiers", *request["keys_linux"])
+        elif op == "select":
+            self.activate(pid, self.required(pid, {**request["match"], "control": "choice"}))
+            time.sleep(0.15)
+            self.activate(pid, self.required(pid, {"name": request["value"], "control": "option"}, False))
+        elif op == "toggle":
+            element = self.required(pid, {**request["match"], "control": "toggle"})
+            if self.summary(element)["checked"] != request["value"]:
+                self.activate(pid, element)
+        elif op == "dialog":
+            return self.dialog(pid, request)
+        elif op == "capture":
+            self.activate_window(pid)
+            time.sleep(0.25)
+            window = self.window(pid)
+            geometry = client_geometry(window)
+            run("import", "-silent", "-window", window, "-strip", request["path"])
+            dimensions = run("identify", "-format", "%w %h", request["path"]).split()
+            if tuple(map(int, dimensions)) != (geometry["width"], geometry["height"]):
+                raise RuntimeError("The screenshot dimensions do not match the X11 client drawable")
+            colors, deviation = run("convert", request["path"], "-shave", "12x12", "-colorspace", "gray", "-format", "%k %[fx:standard_deviation]", "info:").split()
+            if int(colors) < 16 or float(deviation) < 0.01:
+                raise RuntimeError("The native client capture is blank")
+            return {"client": geometry, "crop_origin": {"x": 0, "y": 0}, "dpi": round(geometry["display_dpi"]["x"]), "scale": os.environ.get("GPUI_X11_SCALE_FACTOR"), "method": "X11 client drawable / ImageMagick import"}
+        elif op == "resize":
+            run("xdotool", "windowsize", self.window(pid), str(request["width"]), str(request["height"]))
+            time.sleep(0.25)
+            geometry = client_geometry(self.window(pid))
+            if (geometry["width"], geometry["height"]) != (request["width"], request["height"]):
+                raise RuntimeError("The native client size does not match the requested dimensions")
+        elif op == "close":
+            # Alt+F4 requests WM_DELETE_WINDOW through the real window manager.
+            self.activate_window(pid)
+            run("xdotool", "key", "--clearmodifiers", "alt+F4")
+        elif op == "scroll_top":
+            for _ in range(12):
+                self.scroll(pid, True)
+            time.sleep(0.15)
+        else:
+            raise RuntimeError(f"Unsupported Linux native operation: {op}")
+        self.pump()
+        return True
+
+    def close(self) -> None:
+        if self.clipboard is not None and self.clipboard.poll() is None:
+            self.clipboard.terminate()
+            self.clipboard.wait(timeout=3)
+        Atspi.exit()
+        if self.wm.poll() is None:
+            self.wm.terminate()
+            try:
+                self.wm.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.wm.kill()
+                self.wm.wait(timeout=3)
+        self.wm_log.close()

@@ -1,0 +1,64 @@
+import AppKit
+import ApplicationServices
+import CryptoKit
+import Foundation
+
+// Read-only native window/pixel evidence, plus an explicit normal application quit.
+// This helper never requests Accessibility or Screen Recording consent on CI.
+func emit(_ value: Any) throws {
+    let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+    print(String(decoding: data, as: UTF8.self))
+}
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+guard arguments.count == 2 else { fatalError("Usage: native-macos-inspect inspect|focus|quit|image PID|PNG") }
+if arguments[0] == "image" {
+    guard let image = NSBitmapImageRep(contentsOfFile: arguments[1]), let pixels = image.bitmapData else {
+        fatalError("Native screenshot is not a readable bitmap")
+    }
+    var colors = Set<String>()
+    var brightness: [Double] = []
+    // Exclude the native title bar, including Retina scaling, so a decorated
+    // but blank GPU surface cannot pass on title text or traffic-light pixels.
+    for y in stride(from: 96, to: image.pixelsHigh - 24, by: 19) {
+        for x in stride(from: 24, to: image.pixelsWide - 24, by: 19) {
+            guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+            colors.insert("\(Int(color.redComponent * 255)),\(Int(color.greenComponent * 255)),\(Int(color.blueComponent * 255))")
+            brightness.append(Double(color.redComponent * 0.2126 + color.greenComponent * 0.7152 + color.blueComponent * 0.0722))
+        }
+    }
+    let average = brightness.reduce(0, +) / Double(max(1, brightness.count))
+    let deviation = sqrt(brightness.map { pow($0 - average, 2) }.reduce(0, +) / Double(max(1, brightness.count)))
+    let bytes = Data(bytes: pixels, count: image.bytesPerRow * image.pixelsHigh)
+    try emit([
+        "width": image.pixelsWide, "height": image.pixelsHigh,
+        "sampled_colors": colors.count, "brightness_standard_deviation": deviation,
+        "sample_top_exclusion_pixels": 96,
+        "pixel_sha256": SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
+    ])
+} else {
+    guard let pid = Int32(arguments[1]), let application = NSRunningApplication(processIdentifier: pid) else {
+        fatalError("The requested native application is not running")
+    }
+    switch arguments[0] {
+    case "focus":
+        try emit(["activated": application.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])])
+    case "quit":
+        try emit(["normal_quit_requested": application.terminate()])
+    case "inspect":
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let windows = list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
+        try emit([
+            "accessibility_trusted": AXIsProcessTrusted(),
+            "screen_capture_preflight": CGPreflightScreenCaptureAccess(),
+            "windows": windows.map { item in [
+                "id": item[kCGWindowNumber as String] ?? 0,
+                "title": item[kCGWindowName as String] ?? "",
+                "bounds": item[kCGWindowBounds as String] ?? [:],
+                "owner_pid": pid,
+            ] },
+        ])
+    default:
+        fatalError("Unsupported native inspection operation")
+    }
+}

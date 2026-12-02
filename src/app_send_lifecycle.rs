@@ -17,7 +17,7 @@ impl AlterSendmeApp {
         };
         self.clear_completion();
         self.receive_phase = TransferPhase::Idle;
-        self.receive_progress = Progress::default();
+        self.clear_receive_progress();
         self.manifest_summary = Some(ManifestSummary::from_path(
             &path,
             self.preferences.manifest_mode,
@@ -94,7 +94,13 @@ impl AlterSendmeApp {
             Ok(result) => {
                 let status_rx = result.subscribe_transfer_status();
                 self.sender_status = SenderTransferStatus::Idle;
-                self.ticket = Some(result.ticket().to_string());
+                let ticket = result.ticket().to_string();
+                if self.preferences.auto_copy_ticket {
+                    // Only this readiness result owns the clipboard side effect. Event replay
+                    // and later progress snapshots never copy a bearer ticket again.
+                    cx.write_to_clipboard(ticket.clone().into());
+                }
+                self.ticket = Some(ticket);
                 self.send_progress.total = result.size();
                 self.send_result = Some(result);
                 self.send_phase = TransferPhase::Sharing;
