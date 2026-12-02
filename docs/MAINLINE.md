@@ -139,7 +139,18 @@ CI 增加原生窗口证据。Windows 通过独立 STA PowerShell 进程检查�
 
 首轮三平台编译与严格 Clippy 通过。Windows 和 Linux 的组件测试发现直接分发 `Press`
 可以绕过 NSH 平台命中检查。宿主仍会拒绝忙碌动作；UI 回调现已补充最新能力守卫，保留
-原有失败断言，等待后续 CI 复验。
+原有失败断言。修复后，Windows 与 Linux 的 83 项测试均已通过。
+
+已实际执行并检查的原生窗口证据如下：
+
+| 环境 | 检查范围 | 证据 |
+| --- | --- | --- |
+| Linux / X11 / llvmpipe | 中文深色工作区；`1024x720`、`760x560`；实际尺寸、稳定非空白像素与可见布局 | [原生 Linux 截图（826e206）](https://github.com/bruceblink/alter-sendmer/actions/runs/46914422662)，`native-ui-Linux` |
+| Windows / 原生窗口 | 英文系统浅色；两种尺寸的工作区、接收输入、历史和设置；语言浮层、Tab/Shift+Tab、剪贴板同步与超限拒绝 | [原生 Windows 验收（46585bd）](https://github.com/bruceblink/alter-sendmer/actions/runs/46916120529)，`native-ui-Windows` |
+
+截图已逐张核对，未发现可见范围内的控件重叠、横向裁切或文字缺失。Windows 的视口外控件
+需要先滚动到可见区域，再通过 UI Automation 定位。截图脚本保留全部输入断言，并对此增加
+了有界滚动查找。完整三平台质量门禁与自动审查的最终结果见 [PR #3](https://github.com/bruceblink/alter-sendmer/pull/3)。
 
 ## 1. 术语表与命名约定
 

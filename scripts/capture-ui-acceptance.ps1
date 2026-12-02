@@ -365,9 +365,15 @@ try {
         if ((Input-Value (Find-NamedControl 'receiver.ticketLabel')) -ne 'not-a-ticket') {
             throw 'Pasted ticket did not synchronize to the native input.'
         }
+        $maximumTicket = 'x' * 16384
+        Set-TestClipboardText $maximumTicket
+        Click-Named 'receiver.pasteFromClipboard' 'paste_ticket'
+        if ((Input-Value (Find-NamedControl 'receiver.ticketLabel')) -cne $maximumTicket) {
+            throw 'A ticket at the 16384-byte limit was rejected or truncated.'
+        }
         Set-TestClipboardText ('x' * 16385)
         Click-Named 'receiver.pasteFromClipboard' 'paste_ticket'
-        if ((Input-Value (Find-NamedControl 'receiver.ticketLabel')) -ne 'not-a-ticket') {
+        if ((Input-Value (Find-NamedControl 'receiver.ticketLabel')) -cne $maximumTicket) {
             throw 'Oversized paste changed the previously accepted input.'
         }
         $expectedError = (Localized 'receiver.ticketTooLong').Replace('{{max}}', '16384')
@@ -382,7 +388,7 @@ try {
         if (-not [string]::IsNullOrEmpty((Input-Value (Find-NamedControl 'receiver.ticketLabel')))) {
             throw 'The test ticket could not be cleared after input acceptance.'
         }
-        $observations.Add('Ticket keyboard navigation, clipboard synchronization and 16384-byte limit verified')
+        $observations.Add('Ticket keyboard navigation, clipboard synchronization, complete 16384-byte input and oversized rejection verified')
     }
     $revision = (& git -C $root rev-parse HEAD).Trim()
     $dirty = -not [string]::IsNullOrWhiteSpace((& git -C $root status --porcelain | Out-String))

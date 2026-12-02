@@ -113,7 +113,7 @@ and captures the language menu. Run it against a test instance with the matching
 
 ```powershell
 .\scripts\capture-ui-acceptance.ps1 -ProcessId <process-id> -LocaleCode en
-# Optional clipboard, keyboard focus and oversized-ticket checks; use an empty test instance:
+# Clipboard, keyboard focus and ticket-boundary checks; use an empty test instance:
 .\scripts\capture-ui-acceptance.ps1 -ProcessId <process-id> -LocaleCode en -ExerciseInput
 ```
 
