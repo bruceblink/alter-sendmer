@@ -77,13 +77,16 @@ pub(super) fn action_button(
     snapshot: Signal<NshSnapshot>,
     key: &'static str,
     action: &'static str,
-    disabled: impl Fn() -> bool + 'static,
+    disabled: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     button()
         .test_id(action)
         .accessibility_label(move || Some(tr(snapshot, key).into()))
         .disabled(disabled)
         .on_press(move || {
+            if disabled() {
+                return;
+            }
             post(action, None);
         })
         .px_3()

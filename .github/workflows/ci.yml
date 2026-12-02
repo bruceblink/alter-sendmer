@@ -27,7 +27,10 @@ jobs:
             build-essential \
             clang \
             cmake \
+            dbus \
             elfutils \
+            fonts-noto-cjk \
+            imagemagick \
             libasound2-dev \
             libfontconfig-dev \
             libgit2-dev \
@@ -43,10 +46,15 @@ jobs:
             libzstd-dev \
             lld \
             llvm \
+            mesa-vulkan-drivers \
             musl-dev \
             musl-tools \
             pipewire \
-            xdg-desktop-portal
+            vulkan-tools \
+            xauth \
+            xdg-desktop-portal \
+            xdotool \
+            xvfb
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -61,3 +69,23 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Build native application
+        if: runner.os == 'Windows' || runner.os == 'Linux'
+        run: cargo build --locked --bin alter-sendmer
+      - name: Capture Windows native UI
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: powershell -NoLogo -NoProfile -Sta -File {0}
+        run: |
+          .\scripts\test-windows-native-ui.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'alter-sendmer-native')
+      - name: Capture Linux native UI
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: bash scripts/capture-ui-acceptance-linux.sh "$RUNNER_TEMP/alter-sendmer-native"
+      - name: Upload native UI evidence
+        if: always() && (runner.os == 'Windows' || runner.os == 'Linux')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-ui-${{ runner.os }}
+          path: ${{ runner.temp }}/alter-sendmer-native
+          if-no-files-found: warn

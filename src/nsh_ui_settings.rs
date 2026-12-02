@@ -57,6 +57,7 @@ fn language_select(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
         .value(move || SelectValue::from(snapshot.with(|s| s.locale.clone())))
         .disabled(move || snapshot.with(|s| s.busy))
         .on_change(move |value: &Option<SharedString>| {
+            if snapshot.with(|s| s.busy) { return; }
             if let Some(value) = value { post("set_locale", Some(value.as_ref())); }
         })
         .searchable(true)
@@ -148,6 +149,9 @@ fn setting_switch(setting: ReadSignal<NshSettingSnapshot>) -> impl IntoElement {
         .checked(move || setting.with(|s| s.bool_value.unwrap_or(false)))
         .disabled(move || setting.with(|s| !s.enabled))
         .on_change(move |value: &bool| {
+            if !setting.with(|s| s.enabled) {
+                return;
+            }
             post(
                 &setting.with(|s| s.action.clone()),
                 Some(if *value { "true" } else { "false" }),
@@ -184,6 +188,9 @@ fn setting_select(setting: ReadSignal<NshSettingSnapshot>) -> impl IntoElement {
         .value(move || SelectValue::from(setting.with(|s| s.selected.clone())))
         .disabled(move || setting.with(|s| !s.enabled))
         .on_change(move |value: &Option<SharedString>| {
+            if !setting.with(|s| s.enabled) {
+                return;
+            }
             if let Some(value) = value {
                 post(&setting.with(|s| s.action.clone()), Some(value.as_ref()));
             }

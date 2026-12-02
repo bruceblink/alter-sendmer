@@ -70,6 +70,11 @@ fn send_control(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
         })
         .accessibility_label(move || Some(tr(snapshot, send_button_key(&snapshot.get())).into()))
         .on_press(move || {
+            if snapshot
+                .with(|s| !(s.can_start_send || s.can_retry_send || can_stop(s, "stop_send")))
+            {
+                return;
+            }
             let action = snapshot.with(|s| {
                 if can_stop(s, "stop_send") {
                     "stop_send"
@@ -248,6 +253,11 @@ fn receive_control(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
             })
         })
         .on_press(move || {
+            if snapshot.with(|s| {
+                !(s.can_start_receive || s.can_retry_receive || can_stop(s, "stop_receive"))
+            }) {
+                return;
+            }
             let action = snapshot.with(|s| {
                 if can_stop(s, "stop_receive") {
                     "stop_receive"
@@ -398,6 +408,9 @@ fn transfer_card(
                     )
                 })
                 .on_press(move || {
+                    if !transfer.with(|t| t.can_stop) {
+                        return;
+                    }
                     post(&transfer.with(|t| t.action.clone()), None);
                 })
                 .py_2()

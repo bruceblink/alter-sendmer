@@ -117,6 +117,19 @@ and captures the language menu. Run it against a test instance with the matching
 .\scripts\capture-ui-acceptance.ps1 -ProcessId <process-id> -LocaleCode en -ExerciseInput
 ```
 
+CI starts the Windows test instance with `scripts/test-windows-native-ui.ps1` in an STA PowerShell
+process. The Linux rendering check uses a temporary profile, Xvfb and Vulkan llvmpipe:
+
+```sh
+cargo build --locked --bin alter-sendmer
+bash scripts/capture-ui-acceptance-linux.sh /tmp/alter-sendmer-native
+```
+
+The Linux check captures the real workspace at both supported sizes in Simplified Chinese and the
+dark theme. It verifies window dimensions and stable, nonblank pixels; it does not exercise input or
+transfers. Both CI checks upload screenshots, logs and source/environment metadata as
+`native-ui-Windows` and `native-ui-Linux` artifacts. A failed capture is not an acceptance pass.
+
 Workspace tests also mount the real NSH Rust component tree and dispatch host/input events. These
 component tests cover UI behavior and approximate layout; they do not certify native rendering,
 file pickers, operating-system clipboard integration, input methods, or high DPI. Native acceptance

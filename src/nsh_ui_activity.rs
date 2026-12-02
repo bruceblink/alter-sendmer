@@ -17,7 +17,11 @@ pub(super) fn activity(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
             button()
                 .test_id("clear-history-confirm")
                 .disabled(move || snapshot.with(|s| s.busy || s.history_entries.is_empty()))
-                .on_press(move || confirming_clear.set(true))
+                .on_press(move || {
+                    if !snapshot.with(|s| s.busy || s.history_entries.is_empty()) {
+                        confirming_clear.set(true);
+                    }
+                })
                 .accessibility_label(move || Some(tr(snapshot, "history.clear").into()))
                 .py_2()
                 .px_3()
@@ -47,6 +51,9 @@ pub(super) fn activity(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
                                     .test_id("clear_history")
                                     .disabled(move || snapshot.with(|s| s.busy))
                                     .on_press(move || {
+                                        if snapshot.with(|s| s.busy) {
+                                            return;
+                                        }
                                         post("clear_history", None);
                                         confirming_clear.set(false);
                                     })

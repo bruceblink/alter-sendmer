@@ -53,6 +53,9 @@ public static class AlterSendmeUiCaptureNative {
     public static extern bool PrintWindow(IntPtr window, IntPtr deviceContext, uint flags);
 
     [DllImport("user32.dll")]
+    public static extern int GetWindowLong(IntPtr window, int index);
+
+    [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out Point point);
 
     [DllImport("user32.dll")]
@@ -93,11 +96,17 @@ $originalCursor = New-Object AlterSendmeUiCaptureNative+Point
 $originalRect = New-Object AlterSendmeUiCaptureNative+Rect
 [AlterSendmeUiCaptureNative]::GetWindowRect($window, [ref]$originalRect) | Out-Null
 $originalClipboard = $null
+$clipboardCaptured = $false
 try {
     # Preserve all clipboard formats so the acceptance run does not overwrite user data.
     $originalClipboard = [System.Windows.Forms.Clipboard]::GetDataObject()
+    $clipboardCaptured = $true
 } catch {
     Write-Warning "Could not snapshot the clipboard: $($_.Exception.Message)"
+}
+
+if ($ExerciseInput -and -not $clipboardCaptured) {
+    throw "Clipboard capture failed; input checks cannot safely restore it."
 }
 
 function Set-TestClipboardText([string]$Text) {
@@ -219,6 +228,18 @@ function Resize-Client([int]$Width, [int]$Height) {
     }
 }
 
+function Test-ScreenshotContent($Bitmap) {
+    # Sample the content area rather than trusting PrintWindow's success flag for GPU surfaces.
+    $colors = [System.Collections.Generic.HashSet[int]]::new()
+    for ($y = 50; $y -lt ($Bitmap.Height - 30); $y += 17) {
+        for ($x = 30; $x -lt ($Bitmap.Width - 30); $x += 17) {
+            [void]$colors.Add($Bitmap.GetPixel($x, $y).ToArgb())
+            if ($colors.Count -ge 8) { return $true }
+        }
+    }
+    return $false
+}
+
 function Save-WindowScreenshot([string]$Name) {
     # Ask DWM for the test window surface so screenshots remain valid when another app is foreground.
     [AlterSendmeUiCaptureNative]::ShowWindow($window, 9) | Out-Null
@@ -236,19 +257,35 @@ function Save-WindowScreenshot([string]$Name) {
         } finally {
             $graphics.ReleaseHdc($deviceContext)
         }
-        if (-not $printed) {
-            [AlterSendmeUiCaptureNative]::SetWindowPos(
-                $window, [IntPtr](-1), 0, 0, 0, 0, 0x0013
-            ) | Out-Null
-            [AlterSendmeUiCaptureNative]::SetForegroundWindow($window) | Out-Null
-            Start-Sleep -Milliseconds 200
-            $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
-            [AlterSendmeUiCaptureNative]::SetWindowPos(
-                $window, [IntPtr](-2), 0, 0, 0, 0, 0x0013
-            ) | Out-Null
+        $method = 'PrintWindow'
+        if (-not $printed -or -not (Test-ScreenshotContent $bitmap)) {
+            $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $windowBounds = New-Object System.Drawing.Rectangle($rect.Left, $rect.Top, $width, $height)
+            if (-not $screen.Contains($windowBounds)) {
+                throw 'Window capture needs a desktop large enough to contain the complete window.'
+            }
+            $wasTopmost = ([AlterSendmeUiCaptureNative]::GetWindowLong($window, -20) -band 8) -ne 0
+            try {
+                [AlterSendmeUiCaptureNative]::SetWindowPos(
+                    $window, [IntPtr](-1), 0, 0, 0, 0, 0x0013
+                ) | Out-Null
+                [AlterSendmeUiCaptureNative]::SetForegroundWindow($window) | Out-Null
+                Start-Sleep -Milliseconds 200
+                $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
+                $method = 'CopyFromScreen'
+            } finally {
+                $restoreOrder = if ($wasTopmost) { [IntPtr](-1) } else { [IntPtr](-2) }
+                [AlterSendmeUiCaptureNative]::SetWindowPos(
+                    $window, $restoreOrder, 0, 0, 0, 0, 0x0013
+                ) | Out-Null
+            }
+        }
+        if (-not (Test-ScreenshotContent $bitmap)) {
+            throw "Window capture produced a blank surface: $Name"
         }
         $path = Join-Path $output $Name
         $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+        $observations.Add("$Name captured with $method")
     } finally {
         $graphics.Dispose()
         $bitmap.Dispose()
@@ -312,10 +349,22 @@ try {
         if ((Input-Value (Find-NamedControl 'receiver.ticketLabel')) -ne 'not-a-ticket') {
             throw 'Oversized paste changed the previously accepted input.'
         }
+        $expectedError = (Localized 'receiver.ticketTooLong').Replace('{{max}}', '16384')
+        $errorCondition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::NameProperty, $expectedError)
+        $errorControl = (Get-WindowRoot).FindFirst(
+            [System.Windows.Automation.TreeScope]::Descendants, $errorCondition)
+        if ($null -eq $errorControl) { throw 'Oversized paste did not show the localized length error.' }
+        Bring-IntoView $errorControl
         Save-WindowScreenshot 'nsh-ticket-limit.png'
         $ticket = Find-NamedControl 'receiver.ticketLabel'
+        Bring-IntoView $ticket
         $ticket.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('^a{BACKSPACE}')
+        Start-Sleep -Milliseconds 350
+        if (-not [string]::IsNullOrEmpty((Input-Value (Find-NamedControl 'receiver.ticketLabel')))) {
+            throw 'The test ticket could not be cleared after input acceptance.'
+        }
         $observations.Add('Ticket keyboard navigation, clipboard synchronization and 16384-byte limit verified')
     }
     $revision = (& git -C $root rev-parse HEAD).Trim()
@@ -334,8 +383,10 @@ try {
         $originalRect.Left, $originalRect.Top,
         $originalRect.Right - $originalRect.Left, $originalRect.Bottom - $originalRect.Top, 0x0014) | Out-Null
     [AlterSendmeUiCaptureNative]::SetCursorPos($originalCursor.X, $originalCursor.Y) | Out-Null
-    if ($null -ne $originalClipboard) {
-        try { [System.Windows.Forms.Clipboard]::SetDataObject($originalClipboard) }
-        catch { Write-Warning "Could not restore the clipboard: $($_.Exception.Message)" }
+    if ($clipboardCaptured -and $ExerciseInput) {
+        try {
+            if ($null -eq $originalClipboard) { [System.Windows.Forms.Clipboard]::Clear() }
+            else { [System.Windows.Forms.Clipboard]::SetDataObject($originalClipboard) }
+        } catch { Write-Warning "Could not restore the clipboard: $($_.Exception.Message)" }
     }
 }
