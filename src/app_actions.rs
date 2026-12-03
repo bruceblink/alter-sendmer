@@ -232,9 +232,11 @@ impl AlterSendmeApp {
                             return;
                         }
                         app.save_path = path;
-                        if super::app_nsh::receive_edit_resets_phase(app.receive_phase) {
+                        if super::app_nsh::reset_receive_edit_state(
+                            &mut app.receive_phase,
+                            &mut app.receive_progress,
+                        ) {
                             app.generation += 1;
-                            app.receive_phase = TransferPhase::Idle;
                             app.receiver_event_state = EventSessionState::default();
                             app.clear_completion();
                         }

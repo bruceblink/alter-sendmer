@@ -296,9 +296,8 @@ impl AlterSendmeApp {
             self.ticket_input = value;
             self.ticket_selection = self.ticket_input.len()..self.ticket_input.len();
             self.error = None;
-            if receive_edit_resets_phase(self.receive_phase) {
+            if reset_receive_edit_state(&mut self.receive_phase, &mut self.receive_progress) {
                 self.generation += 1;
-                self.receive_phase = TransferPhase::Idle;
                 self.receiver_event_state = EventSessionState::default();
                 self.clear_completion();
             }
@@ -336,8 +335,14 @@ fn receive_start_allowed(phase: TransferPhase, busy: bool, ticket: &str) -> bool
         && ticket.len() <= MAX_TICKET_LEN
 }
 
-pub(super) fn receive_edit_resets_phase(phase: TransferPhase) -> bool {
-    matches!(phase, TransferPhase::Completed | TransferPhase::Failed)
+/// Reset the displayed progress only when editing a finished receive.
+pub(super) fn reset_receive_edit_state(phase: &mut TransferPhase, progress: &mut Progress) -> bool {
+    if !matches!(*phase, TransferPhase::Completed | TransferPhase::Failed) {
+        return false;
+    }
+    *phase = TransferPhase::Idle;
+    *progress = Progress::default();
+    true
 }
 
 fn transfer_resources_busy(

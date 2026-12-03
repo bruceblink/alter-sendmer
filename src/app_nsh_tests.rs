@@ -173,18 +173,60 @@ fn history_timestamps_are_readable_utc_and_preserve_unparseable_legacy_values() 
     }
 }
 
+fn previous_receive_progress() -> Progress {
+    Progress {
+        processed: 4096,
+        total: 8192,
+        speed: 512.0,
+        current_name: Some("previous.bin".into()),
+        completed_files: 1,
+        total_files: 2,
+    }
+}
+
 #[test]
-fn editing_a_completed_or_failed_receive_allows_a_new_ticket_without_resetting_it_again() {
-    for old_phase in [TransferPhase::Completed, TransferPhase::Failed] {
-        assert!(receive_edit_resets_phase(old_phase));
-        let phase = if receive_edit_resets_phase(old_phase) {
-            TransferPhase::Idle
-        } else {
-            old_phase
-        };
+fn editing_a_completed_or_failed_receive_clears_all_progress_fields() {
+    for mut phase in [TransferPhase::Completed, TransferPhase::Failed] {
+        let mut progress = previous_receive_progress();
+        assert!(reset_receive_edit_state(&mut phase, &mut progress));
+        assert_eq!(phase, TransferPhase::Idle);
+        assert_eq!(progress.processed, 0);
+        assert_eq!(progress.total, 0);
+        assert_eq!(progress.speed, 0.0);
+        assert!(progress.current_name.is_none());
+        assert_eq!(progress.completed_files, 0);
+        assert_eq!(progress.total_files, 0);
+        assert_eq!(progress.percentage(), 0.0);
+        assert_eq!(progress.transfer_stats_label(), "0 B / 0 B · 0 B/s");
+        assert!(progress.files_label("files").is_empty());
         assert!(receive_start_allowed(phase, false, "new-ticket"));
         assert!(!receive_start_allowed(phase, true, "new-ticket"));
     }
-    assert!(!receive_edit_resets_phase(TransferPhase::Transporting));
     assert!(!receive_start_allowed(TransferPhase::Idle, false, "  "));
+}
+
+#[test]
+fn receive_edit_reset_preserves_nonterminal_progress() {
+    for mut phase in [
+        TransferPhase::Idle,
+        TransferPhase::Preparing,
+        TransferPhase::Sharing,
+        TransferPhase::Connecting,
+        TransferPhase::Metadata,
+        TransferPhase::Transporting,
+        TransferPhase::Exporting,
+        TransferPhase::Finalizing,
+        TransferPhase::Stopping,
+    ] {
+        let original_phase = phase;
+        let mut progress = previous_receive_progress();
+        assert!(!reset_receive_edit_state(&mut phase, &mut progress));
+        assert_eq!(phase, original_phase);
+        assert_eq!(progress.processed, 4096);
+        assert_eq!(progress.total, 8192);
+        assert_eq!(progress.speed, 512.0);
+        assert_eq!(progress.current_name.as_deref(), Some("previous.bin"));
+        assert_eq!(progress.completed_files, 1);
+        assert_eq!(progress.total_files, 2);
+    }
 }
