@@ -379,6 +379,8 @@ pub(crate) struct Preferences {
     pub(crate) retry_limit: u32,
     pub(crate) download_limit_mb: u32,
     #[serde(default)]
+    pub(crate) auto_copy_ticket: bool,
+    #[serde(default)]
     pub(crate) max_upload_rate_mib_per_sec: Option<u64>,
     #[serde(default)]
     pub(crate) max_receivers: Option<u64>,

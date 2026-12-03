@@ -161,12 +161,14 @@ impl Workspace {
         false
     }
 
+    fn find_id(&self, test_id: &str) -> Option<NodeId> {
+        self.nodes.iter().find_map(|(id, node)| {
+            (node.test_id.as_deref() == Some(test_id) && self.mounted(*id)).then_some(*id)
+        })
+    }
+
     fn id(&self, test_id: &str) -> NodeId {
-        self.nodes
-            .iter()
-            .find_map(|(id, node)| {
-                (node.test_id.as_deref() == Some(test_id) && self.mounted(*id)).then_some(*id)
-            })
+        self.find_id(test_id)
             .unwrap_or_else(|| panic!("missing mounted control {test_id}"))
     }
 
@@ -251,11 +253,68 @@ fn real_component_mount_requests_state_and_delivers_host_actions() {
     assert_eq!(actions[0]["action"], "request_state");
     assert!(actions[0]["request_id"].as_u64().unwrap() > 0);
     ui.send(&ready());
+    ui.press("choose-source");
+    assert!(
+        ui.take_actions().is_empty(),
+        "opening the source menu is a local action"
+    );
     ui.press("choose_folder");
     assert_eq!(ui.take_actions()[0]["action"], "choose_folder");
+    ui.press("nav-history");
+    assert!(ui.find_id("diagnostics").is_none());
     ui.press("nav-settings");
+    assert!(ui.find_id("diagnostics").is_none());
+    ui.press("settings-more");
+    assert!(ui.take_actions().is_empty());
+    assert!(ui.node("save_diagnostics").disabled);
+    ui.press("diagnostics");
+    assert_eq!(ui.take_actions()[0]["action"], "diagnostics");
+    let mut state = ready();
+    state.diagnostics = "Transport diagnostics\nNetwork ready".into();
+    ui.send(&state);
+    assert_eq!(ui.node("diagnostics-report").value, state.diagnostics);
+    assert_eq!(ui.node("diagnostics-report").editable, Some(false));
+    assert!(!ui.node("save_diagnostics").disabled);
+    ui.press("save_diagnostics");
+    assert_eq!(ui.take_actions()[0]["action"], "save_diagnostics");
     ui.press("check_updates");
     assert_eq!(ui.take_actions()[0]["action"], "check_updates");
+}
+
+#[test]
+fn settings_save_feedback_stays_local_without_hiding_other_status_or_errors() {
+    let mut ui = Workspace::new(1024.0, 720.0);
+    ui.take_actions();
+    let mut state = ready();
+    ui.send(&state);
+    ui.press("nav-settings");
+    ui.press("save_preferences");
+    let actions = ui.take_actions();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0]["action"], "save_preferences");
+    state.status = Locale::English.lookup("preferences.saved").unwrap().into();
+    state.last_request_id = actions[0]["request_id"].as_u64().unwrap();
+    ui.send(&state);
+    assert_eq!(ui.node("settings-save-status").text, state.status);
+    assert!(ui.find_id("workspace-status").is_none());
+    ui.press("nav-history");
+    assert!(!ui.shows(&state.status));
+    state.error = "A later operation failed".into();
+    ui.send(&state);
+    assert_eq!(ui.node("workspace-error").text, state.error);
+    assert!(ui.find_id("workspace-status").is_none());
+    state.status = "Receiver stopped".into();
+    ui.send(&state);
+    assert_eq!(ui.node("workspace-status").text, state.status);
+    assert_eq!(ui.node("workspace-error").text, state.error);
+    state.status.clear();
+    ui.send(&state);
+    assert!(ui.find_id("workspace-status").is_none());
+    assert_eq!(ui.node("workspace-error").text, state.error);
+    state.error.clear();
+    ui.send(&state);
+    assert!(ui.find_id("workspace-status").is_none());
+    assert!(ui.find_id("workspace-error").is_none());
 }
 
 #[test]
@@ -290,6 +349,11 @@ fn busy_controls_block_new_work_but_stop_targets_the_active_role() {
     let mut ui = Workspace::new(1024.0, 720.0);
     ui.take_actions();
     let mut state = ready();
+    state.selected_name = "outgoing.tar".into();
+    ui.send(&state);
+    ui.press("choose-source");
+    ui.press("receive-options");
+    assert!(ui.take_actions().is_empty());
     state.busy = true;
     state.receive_phase = "transporting".into();
     state.active_transfers.push(NshTransferSnapshot {
@@ -304,9 +368,11 @@ fn busy_controls_block_new_work_but_stop_targets_the_active_role() {
     });
     ui.send(&state);
     for id in [
+        "choose-source",
         "choose_send",
         "choose_folder",
         "paste_ticket",
+        "import_ticket",
         "choose_save",
         "send-primary",
     ] {
@@ -410,6 +476,7 @@ fn all_locales_mount_at_minimum_width_and_keep_primary_controls_reachable() {
         assert_eq!(ui.node("receive-ticket").value, state.receive_ticket);
     }
     ui.press("nav-settings");
+    ui.press("settings-more");
     for id in ["language-select", "theme-select", "upload-rate"] {
         ui.assert_inside_width(id, 760.0);
     }

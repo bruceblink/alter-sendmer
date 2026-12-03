@@ -9,6 +9,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "app_profile.rs"]
+mod profile;
+use profile::active_profile;
+pub(crate) use profile::prepare_profile;
+
 pub(crate) fn path_size(path: &PathBuf) -> u64 {
     if path.is_file() {
         return std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
@@ -43,18 +48,27 @@ pub(crate) fn path_file_count(path: &PathBuf) -> u32 {
 }
 
 pub(crate) fn history_path() -> PathBuf {
+    if let Some(profile) = active_profile() {
+        return profile.history.clone();
+    }
     directories::ProjectDirs::from("com", "AlterSendme", "AlterSendme")
         .map(|dirs| dirs.data_dir().join("history.json"))
         .unwrap_or_else(|| PathBuf::from("alter-sendme-history.json"))
 }
 
 pub(crate) fn theme_path() -> PathBuf {
+    if let Some(profile) = active_profile() {
+        return profile.theme.clone();
+    }
     directories::ProjectDirs::from("com", "AlterSendme", "AlterSendme")
         .map(|dirs| dirs.config_dir().join("theme"))
         .unwrap_or_else(|| PathBuf::from("alter-sendme-theme"))
 }
 
 pub(crate) fn locale_path() -> PathBuf {
+    if let Some(profile) = active_profile() {
+        return profile.locale.clone();
+    }
     directories::ProjectDirs::from("com", "AlterSendme", "AlterSendme")
         .map(|dirs| dirs.config_dir().join("locale"))
         .unwrap_or_else(|| PathBuf::from("alter-sendme-locale"))
@@ -97,12 +111,18 @@ pub(crate) fn persist_locale(locale: Locale) {
 }
 
 pub(crate) fn preferences_path() -> PathBuf {
+    if let Some(profile) = active_profile() {
+        return profile.preferences.clone();
+    }
     directories::ProjectDirs::from("com", "AlterSendme", "AlterSendme")
         .map(|dirs| dirs.config_dir().join("preferences.json"))
         .unwrap_or_else(|| PathBuf::from("alter-sendme-preferences.json"))
 }
 
 pub(crate) fn receive_cache_path() -> PathBuf {
+    if let Some(profile) = active_profile() {
+        return profile.receive_cache.clone();
+    }
     directories::ProjectDirs::from("com", "AlterSendme", "AlterSendme")
         .map(|dirs| dirs.cache_dir().join("receive-cache"))
         .unwrap_or_else(|| {
@@ -113,9 +133,21 @@ pub(crate) fn receive_cache_path() -> PathBuf {
 }
 
 pub(crate) fn recovery_path() -> PathBuf {
+    if let Some(profile) = active_profile() {
+        return profile.recovery.clone();
+    }
     directories::ProjectDirs::from("com", "AlterSendme", "AlterSendme")
         .map(|dirs| dirs.data_dir().join("recovery.json"))
         .unwrap_or_else(|| PathBuf::from("alter-sendme-recovery.json"))
+}
+
+pub(crate) fn default_save_path() -> PathBuf {
+    if let Some(profile) = active_profile() {
+        return profile.downloads.clone();
+    }
+    directories::UserDirs::new()
+        .and_then(|dirs| dirs.download_dir().map(PathBuf::from))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
 /// 以同目录临时文件加替换写入恢复状态，避免进程中断留下半份 JSON。
@@ -176,6 +208,7 @@ pub(crate) fn default_preferences() -> Preferences {
         relay: "default".to_owned(),
         retry_limit: 3,
         download_limit_mb: 32,
+        auto_copy_ticket: false,
         max_upload_rate_mib_per_sec: None,
         max_receivers: None,
         session_lifetime_seconds: None,
@@ -230,13 +263,21 @@ pub(crate) fn parse_upload_rate_input(input: &str) -> Result<Option<u64>, ()> {
 }
 
 pub(crate) fn persist_preferences(preferences: &Preferences) {
-    let path = preferences_path();
+    let _ = try_persist_preferences(preferences);
+}
+
+/// The explicit Save action must report a failed write instead of claiming success.
+pub(crate) fn try_persist_preferences(preferences: &Preferences) -> io::Result<()> {
+    write_preferences(&preferences_path(), preferences)
+}
+
+fn write_preferences(path: &Path, preferences: &Preferences) -> io::Result<()> {
+    let contents = serde_json::to_vec_pretty(preferences)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        fs::create_dir_all(parent)?;
     }
-    if let Ok(contents) = serde_json::to_string_pretty(preferences) {
-        let _ = fs::write(path, contents);
-    }
+    fs::write(path, contents)
 }
 
 pub(crate) fn load_theme() -> Theme {
@@ -333,7 +374,7 @@ pub(crate) fn ticket_replacement_fits_limit(
 
 #[cfg(test)]
 mod tests {
-    use super::replace_file;
+    use super::{default_preferences, parse_preferences, replace_file, write_preferences};
     use std::fs;
 
     #[test]
@@ -349,5 +390,49 @@ mod tests {
             "{\"state\":\"completed\"}"
         );
         assert!(!temporary.exists());
+    }
+
+    #[test]
+    fn legacy_preferences_never_enable_clipboard_writes_implicitly() {
+        let preferences =
+            parse_preferences(r#"{"relay":"default","retry_limit":3,"download_limit_mb":32}"#)
+                .expect("legacy preferences remain readable");
+        assert!(!preferences.auto_copy_ticket);
+        assert!(!default_preferences().auto_copy_ticket);
+    }
+
+    #[test]
+    fn explicitly_saved_auto_copy_preference_survives_a_reload() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config").join("preferences.json");
+        let mut preferences = default_preferences();
+        preferences.auto_copy_ticket = true;
+        write_preferences(&path, &preferences).unwrap();
+        let loaded = parse_preferences(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(loaded.auto_copy_ticket);
+        assert_eq!(
+            serde_json::to_value(loaded).unwrap(),
+            serde_json::to_value(preferences).unwrap()
+        );
+    }
+
+    #[test]
+    fn explicit_save_returns_directory_and_file_write_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let blocked_parent = directory.path().join("blocked");
+        fs::write(&blocked_parent, "existing unrelated file").unwrap();
+        assert!(
+            write_preferences(
+                &blocked_parent.join("preferences.json"),
+                &default_preferences()
+            )
+            .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(&blocked_parent).unwrap(),
+            "existing unrelated file"
+        );
+        assert!(write_preferences(directory.path(), &default_preferences()).is_err());
+        assert!(directory.path().is_dir());
     }
 }

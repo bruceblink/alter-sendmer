@@ -24,10 +24,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            at-spi2-core \
             build-essential \
             clang \
             cmake \
             dbus \
+            dbus-x11 \
             elfutils \
             fonts-noto-cjk \
             imagemagick \
@@ -49,10 +51,16 @@ jobs:
             mesa-vulkan-drivers \
             musl-dev \
             musl-tools \
+            openbox \
             pipewire \
+            python3-gi \
+            python3-pyatspi \
+            python3-venv \
             vulkan-tools \
             xauth \
+            xclip \
             xdg-desktop-portal \
+            xdg-desktop-portal-gtk \
             xdotool \
             xvfb
       - uses: dtolnay/rust-toolchain@stable
@@ -64,28 +72,84 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Check
+        id: check
         run: cargo check --workspace --all-targets --locked
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --all-features --locked
       - name: Build native application
-        if: runner.os == 'Windows' || runner.os == 'Linux'
+        id: build-native
+        if: always() && steps.check.outcome == 'success'
         run: cargo build --locked --bin alter-sendmer
+      - name: Strip Linux native debug sections
+        id: strip-native
+        if: always() && steps.build-native.outcome == 'success' && runner.os == 'Linux'
+        run: |
+          strip --version
+          sha256sum target/debug/alter-sendmer
+          strip --strip-debug target/debug/alter-sendmer
+          sha256sum target/debug/alter-sendmer
+      - name: Upload Linux native executable for acceptance debugging
+        if: always() && steps.build-native.outcome == 'success' && steps.strip-native.outcome == 'success' && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-executable-Linux
+          path: target/debug/alter-sendmer
+          retention-days: 3
+          if-no-files-found: error
       - name: Capture Windows native UI
-        if: runner.os == 'Windows'
+        if: always() && steps.build-native.outcome == 'success' && runner.os == 'Windows'
         timeout-minutes: 5
         shell: powershell -NoLogo -NoProfile -Sta -File {0}
         run: |
           .\scripts\test-windows-native-ui.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'alter-sendmer-native')
       - name: Capture Linux native UI
-        if: runner.os == 'Linux'
+        if: always() && steps.build-native.outcome == 'success' && steps.strip-native.outcome == 'success' && runner.os == 'Linux'
         timeout-minutes: 5
         run: bash scripts/capture-ui-acceptance-linux.sh "$RUNNER_TEMP/alter-sendmer-native"
+      - name: Capture macOS native UI
+        if: always() && steps.build-native.outcome == 'success' && runner.os == 'macOS'
+        timeout-minutes: 5
+        run: python3 scripts/capture-ui-acceptance-macos.py "$RUNNER_TEMP/alter-sendmer-native"
+      - name: Inspect macOS accessibility and display geometry
+        if: always() && steps.build-native.outcome == 'success' && runner.os == 'macOS'
+        timeout-minutes: 4
+        run: python3 scripts/native_ui_macos.py "$RUNNER_TEMP/alter-sendmer-native/probe" --binary target/debug/alter-sendmer
+      - name: Exercise Windows native desktop workflows
+        if: always() && steps.build-native.outcome == 'success' && runner.os == 'Windows'
+        timeout-minutes: 15
+        run: python3 scripts/test-desktop-native.py "$env:RUNNER_TEMP/alter-sendmer-native/functional"
+      - name: Exercise Linux native desktop workflows
+        if: always() && steps.build-native.outcome == 'success' && steps.strip-native.outcome == 'success' && runner.os == 'Linux'
+        timeout-minutes: 15
+        run: bash scripts/test-desktop-native-linux.sh "$RUNNER_TEMP/alter-sendmer-native/functional"
+      - name: Capture Windows prototype comparison pages
+        if: always() && steps.build-native.outcome == 'success' && runner.os == 'Windows'
+        timeout-minutes: 5
+        run: python3 scripts/capture-native-pages.py "$env:RUNNER_TEMP/alter-sendmer-native/comparison" --locale zh-CN
+      - name: Capture Linux prototype comparison pages
+        if: always() && steps.build-native.outcome == 'success' && steps.strip-native.outcome == 'success' && runner.os == 'Linux'
+        timeout-minutes: 5
+        run: bash scripts/test-desktop-native-linux.sh "$RUNNER_TEMP/alter-sendmer-native/comparison" target/debug/alter-sendmer --capture-pages
+      - name: Compare Windows native UI with the same-platform prototype
+        if: always() && steps.build-native.outcome == 'success' && runner.os == 'Windows'
+        timeout-minutes: 8
+        run: python3 scripts/capture-visual-evidence.py "$env:RUNNER_TEMP/alter-sendmer-native"
+      - name: Compare Linux native UI with the same-platform prototype
+        if: always() && steps.build-native.outcome == 'success' && runner.os == 'Linux'
+        timeout-minutes: 8
+        run: python3 scripts/capture-visual-evidence.py "$RUNNER_TEMP/alter-sendmer-native"
       - name: Upload native UI evidence
-        if: always() && (runner.os == 'Windows' || runner.os == 'Linux')
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-ui-${{ runner.os }}
-          path: ${{ runner.temp }}/alter-sendmer-native
+          path: |
+            ${{ runner.temp }}/alter-sendmer-native
+            !${{ runner.temp }}/alter-sendmer-native/**/fixtures/**
+            !${{ runner.temp }}/alter-sendmer-native/**/received/**
+            !${{ runner.temp }}/alter-sendmer-native/**/cache/**
+            !${{ runner.temp }}/alter-sendmer-native/**/downloads/**
+            !${{ runner.temp }}/alter-sendmer-native/**/*.sendme.ticket
           if-no-files-found: warn

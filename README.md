@@ -24,7 +24,8 @@ they are not evidence of the current NSH layout.
 
 - Direct encrypted transfer over the sendmer iroh/QUIC stack, with NAT traversal and relay fallback.
 - File and folder sending through the native picker or drag-and-drop.
-- Ticket copy, paste, and save actions with explicit sender and receiver cancellation.
+- Ticket copy, paste, UTF-8 file import, and save actions with explicit sender and receiver cancellation.
+- Optional automatic ticket copying when sharing becomes ready, with persisted preferences.
 - Live progress, folder file counts, completion summaries, failure recovery, and transfer history.
 - Persistent receive caching is enabled by default: while the sender and ticket remain available,
   verified data survives a failed or cancelled receive for reuse by a later process and is removed
@@ -59,8 +60,8 @@ Requirements:
 ```powershell
 cargo fmt --all -- --check
 cargo check --workspace --all-targets --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
 cargo run
 ```
 
@@ -134,6 +135,70 @@ Workspace tests also mount the real NSH Rust component tree and dispatch host/in
 component tests cover UI behavior and approximate layout; they do not certify native rendering,
 file pickers, operating-system clipboard integration, input methods, or high DPI. Native acceptance
 results are recorded separately in [the mainline plan](docs/MAINLINE.md).
+
+### Native desktop workflows
+
+The functional runner starts two real application processes with independent profiles. It operates
+Windows UI Automation or Linux AT-SPI, uses the native file dialogs and clipboard, and verifies
+received files against the fixture's frozen SHA-256 inventory. Its report records each case,
+process exit, cleanup result, and the workflows that were not exercised.
+The extended cases protect an existing conflicting destination, check a real new connection at
+zero progress, verify New Transfer, and exercise 16,384/16,385-byte UTF-8 input with a non-BMP
+character. Linux's explicitly recorded empty-input probe temporarily edits and undoes the input;
+it is separate from ordinary value reads and runs only after checking the reset's other effects.
+
+```powershell
+cargo build --locked --bin alter-sendmer
+python scripts/test-desktop-native.py <fresh-evidence-directory>
+```
+
+```sh
+bash scripts/test-desktop-native-linux.sh /tmp/alter-sendmer-functional
+```
+
+The Linux wrapper requires Xvfb, an X11 window manager, the AT-SPI Python bindings, xclip,
+ImageMagick, a D-Bus session, the GTK desktop portal, and Mesa's software Vulkan driver. The CI
+workflow installs these dependencies. macOS has a separate real-window capture command:
+
+```sh
+python3 scripts/capture-ui-acceptance-macos.py /tmp/alter-sendmer-macos
+```
+
+The macOS capture records window-frame pixels and the available accessibility capabilities.
+It does not certify native transfer workflows or unmeasured client-area geometry.
+
+`ALTER_SENDMER_PROFILE_DIR` selects an absolute, isolated profile directory. Theme, locale,
+preferences, history, recovery metadata, cache, and the default download directory are all rooted
+there. Without this variable, the application uses its normal operating-system directories.
+`ALTER_SENDMER_WINDOW_SIZE=WIDTHxHEIGHT` is accepted only with an isolated profile, with width
+760–3840 and height 560–2160. These options do not replace the native UI or the transfer adapter.
+
+### Prototype screenshot comparison
+
+The authoritative visual reference is the unchanged
+[`prototypes/native-transfer-workspace/`](prototypes/native-transfer-workspace/) directory.
+[`design-qa.md`](design-qa.md) records the comparison scope, evidence, and unresolved differences.
+Capture the reference with Playwright/Chromium, and capture native pages through the real desktop:
+
+```sh
+python3 scripts/capture-prototype-reference.py --output /tmp/alter-sendmer-reference
+bash scripts/test-desktop-native-linux.sh /tmp/alter-sendmer-pages target/debug/alter-sendmer --capture-pages
+python3 scripts/compare-ui-screenshots.py <reference.png> <native.png> \
+  --output <comparison-directory> --state-note '<page, locale, theme and content state>'
+```
+
+On Windows, use `python scripts/capture-native-pages.py <fresh-evidence-directory>` for native
+page captures. The comparison refuses unequal pixel dimensions and never resizes or masks images.
+It produces a side-by-side image, a 50% overlay, an amplified difference image, and raw pixel
+metrics. Pixel metrics describe differences; they do not automatically establish acceptance.
+The prototype's demonstration transfers remain design data. Real desktop captures use actual
+application state, and production behavior differences are recorded explicitly.
+
+CI also runs `scripts/capture-visual-evidence.py <native-evidence-directory>` on Windows and Linux.
+It captures the unchanged prototype on the same runner, verifies the reference source hashes and
+18 page/theme/size combinations, and pairs them with the clean checkout's native images. Browser
+dependencies use an isolated temporary runtime outside the uploaded evidence. A
+`captured_and_compared` result means all image pairs exist; visual acceptance still requires review.
 
 ## Privacy and License
 

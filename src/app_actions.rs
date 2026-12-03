@@ -114,6 +114,8 @@ impl AlterSendmeApp {
             self.clear_completion();
             self.send_phase = TransferPhase::Idle;
             self.receive_phase = TransferPhase::Idle;
+            self.clear_receive_progress();
+            self.receiver_event_state = EventSessionState::default();
             self.sender_event_state = EventSessionState::default();
             self.selected_is_dir = path.is_dir();
             self.selected_path = Some(path);
@@ -232,12 +234,7 @@ impl AlterSendmeApp {
                             return;
                         }
                         app.save_path = path;
-                        if super::app_nsh::receive_edit_resets_phase(app.receive_phase) {
-                            app.generation += 1;
-                            app.receive_phase = TransferPhase::Idle;
-                            app.receiver_event_state = EventSessionState::default();
-                            app.clear_completion();
-                        }
+                        app.reset_receive_after_edit();
                         app.error = None;
                         app.status = app.text("receiver.saveToFolder");
                         app.publish_nsh_state();

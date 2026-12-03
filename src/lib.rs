@@ -6,6 +6,7 @@ mod nsh_bridge;
 mod nsh_ui;
 #[cfg(test)]
 mod nsh_ui_tests;
+mod startup_options;
 mod transfer;
 mod updater;
 
@@ -47,6 +48,8 @@ fn native(registry: &mut Registry) {
 /// The legacy start timestamp remains accepted for embedding compatibility; each transfer now
 /// records its own elapsed time so diagnostics cannot attribute one role's duration to another.
 pub fn run(_started_at: Instant) -> Result<(), Box<dyn std::error::Error>> {
+    app::prepare_profile()?;
+    let window_size = startup_options::window_size()?;
     // Install one process-wide tracing subscriber so sendmer cleanup and connection diagnostics
     // remain visible without writing tickets or file contents to persistent logs.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -68,11 +71,11 @@ pub fn run(_started_at: Instant) -> Result<(), Box<dyn std::error::Error>> {
     nsh_platform_gpui::set_ui_sets(vec![nsh_base::registry()]);
     gpui_kit::application()
         .with_assets(AppAssets)
-        .run(initialize_application);
+        .run(move |cx| initialize_application(cx, window_size));
     Ok(())
 }
 
-fn initialize_application(cx: &mut App) {
+fn initialize_application(cx: &mut App, (width, height): (f32, f32)) {
     cx.set_menus(vec![Menu {
         name: "AlterSendmer".into(),
         items: vec![MenuItem::action("Quit AlterSendmer", Quit)],
@@ -96,7 +99,7 @@ fn initialize_application(cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(
             None,
-            size(px(1024.0), px(720.0)),
+            size(px(width), px(height)),
             cx,
         )),
         window_min_size: Some(size(px(760.0), px(560.0))),

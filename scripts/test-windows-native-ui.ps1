@@ -1,6 +1,9 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [string]$LocaleCode = 'en',
+    [ValidateSet('dark', 'light', 'system')]
+    [string]$Theme = 'dark'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,12 +27,26 @@ if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     throw 'Run this script with powershell -Sta so native clipboard checks are available.'
 }
 
-# Hosted CI starts with a clean user profile. This wrapper never erases an existing app profile.
-$appProcess = Start-Process -FilePath (Join-Path $root 'target/debug/alter-sendmer.exe') `
-    -WorkingDirectory $root -PassThru `
-    -RedirectStandardOutput (Join-Path $OutputDirectory 'stdout.log') `
-    -RedirectStandardError (Join-Path $OutputDirectory 'stderr.log')
+$profilePath = Join-Path ([IO.Path]::GetFullPath($OutputDirectory)) 'isolated-profile'
+if (Test-Path $profilePath) { throw 'Use a fresh capture directory; an isolated profile already exists.' }
+$catalog = Get-Content (Join-Path $root "locales/$LocaleCode/common.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+New-Item -ItemType Directory -Path (Join-Path $profilePath 'config') | Out-Null
+$utf8 = [Text.UTF8Encoding]::new($false)
+[IO.File]::WriteAllText((Join-Path $profilePath 'config/locale'), $LocaleCode, $utf8)
+[IO.File]::WriteAllText((Join-Path $profilePath 'config/theme'), $Theme, $utf8)
+$originalProfile = $env:ALTER_SENDMER_PROFILE_DIR
+$originalSize = $env:ALTER_SENDMER_WINDOW_SIZE
+$originalAccessibility = $env:GPUI_A11Y_ACTIVE
+$appProcess = $null
+$forcedExit = $false
 try {
+    $env:ALTER_SENDMER_PROFILE_DIR = $profilePath
+    $env:ALTER_SENDMER_WINDOW_SIZE = '1024x720'
+    $env:GPUI_A11Y_ACTIVE = '1'
+    $appProcess = Start-Process -FilePath (Join-Path $root 'target/debug/alter-sendmer.exe') `
+        -WorkingDirectory $root -PassThru `
+        -RedirectStandardOutput (Join-Path $OutputDirectory 'stdout.log') `
+        -RedirectStandardError (Join-Path $OutputDirectory 'stderr.log')
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     $ready = $false
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -38,7 +55,7 @@ try {
         if ($appProcess.MainWindowHandle -ne [IntPtr]::Zero) {
             $window = [System.Windows.Automation.AutomationElement]::FromHandle($appProcess.MainWindowHandle)
             $condition = New-Object System.Windows.Automation.PropertyCondition(
-                [System.Windows.Automation.AutomationElement]::NameProperty, 'Transfer workspace')
+                [System.Windows.Automation.AutomationElement]::NameProperty, [string]$catalog.workspace.title)
             if ($null -ne $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
                 $ready = $true
                 break
@@ -46,14 +63,26 @@ try {
         }
         Start-Sleep -Milliseconds 250
     }
-    if (-not $ready) { throw 'The English NSH workspace did not become accessible within 30 seconds.' }
+    if (-not $ready) { throw 'The requested NSH workspace did not become accessible within 30 seconds.' }
     & (Join-Path $PSScriptRoot 'capture-ui-acceptance.ps1') -ProcessId $appProcess.Id `
-        -OutputDirectory $OutputDirectory -LocaleCode en -ExerciseInput
+        -OutputDirectory $OutputDirectory -LocaleCode $LocaleCode -ExerciseInput
 } finally {
-    $appProcess.Refresh()
-    if (-not $appProcess.HasExited) {
-        [void]$appProcess.CloseMainWindow()
-        if (-not $appProcess.WaitForExit(5000)) { Stop-Process -Id $appProcess.Id -Force }
+    $env:ALTER_SENDMER_PROFILE_DIR = $originalProfile
+    $env:ALTER_SENDMER_WINDOW_SIZE = $originalSize
+    $env:GPUI_A11Y_ACTIVE = $originalAccessibility
+    if ($null -ne $appProcess) {
+        $appProcess.Refresh()
+        if (-not $appProcess.HasExited) {
+            [void]$appProcess.CloseMainWindow()
+            if (-not $appProcess.WaitForExit(12000)) {
+                $forcedExit = $true
+                Stop-Process -Id $appProcess.Id -Force
+                [void]$appProcess.WaitForExit(3000)
+            }
+        }
+        [ordered]@{ pid = $appProcess.Id; forced = $forcedExit; exit_code = $appProcess.ExitCode } |
+            ConvertTo-Json | Set-Content (Join-Path $OutputDirectory 'native-exit.json') -Encoding UTF8
+        $appProcess.Dispose()
     }
-    $appProcess.Dispose()
 }
+if ($forcedExit) { throw 'The native application did not exit after its window-close request.' }

@@ -80,6 +80,8 @@ pub(crate) struct NshHistorySnapshot {
     pub size: String,
     pub direction: String,
     pub outcome: String,
+    /// Stable persisted result, separate from its localized display label.
+    pub outcome_code: String,
     pub timestamp: String,
     pub detail: String,
 }

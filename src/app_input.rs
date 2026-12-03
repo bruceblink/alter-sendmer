@@ -129,9 +129,14 @@ impl AlterSendmeApp {
             self.error = Some(self.ticket_length_error());
             return;
         }
+        let changed = &self.ticket_input[start..end] != text;
         self.ticket_input.replace_range(start..end, text);
         self.ticket_selection = start + text.len()..start + text.len();
         self.clear_ticket_length_error();
+        if changed {
+            self.error = None;
+            self.reset_receive_after_edit();
+        }
     }
 
     pub(crate) fn ticket_length_error(&self) -> String {

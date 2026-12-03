@@ -10,44 +10,216 @@ const ITEM_CLASS: &str = "px-3 py-3 text-sm text-slate-900 dark:text-slate-100 f
 pub(super) fn settings(
     upload: Signal<InputDraft>,
     snapshot: Signal<NshSnapshot>,
+    viewport: Memo<f32>,
 ) -> impl IntoElement {
+    let expanded = signal(false);
     view()
-        .gap_5()
-        .child(section_title(snapshot, "preferences.title"))
-        .child(appearance_settings(snapshot))
         .child(
-            card()
-                .child(each(
-                    move || snapshot.with(|s| s.settings.clone()),
-                    |setting| setting.action.clone(),
-                    move |setting, _| setting_row(setting),
-                ))
-                .child(upload_setting(upload, snapshot))
-                .child(action_button(
+            view()
+                .flex_row()
+                .items_end()
+                .gap(px(32.0))
+                .mb(px(48.0))
+                .child(page_heading(
                     snapshot,
-                    "preferences.pruneCache",
-                    "prune_cache",
-                    move || snapshot.with(|s| s.busy || s.cache_maintenance_running),
+                    viewport,
+                    "workspace.settingsEyebrow",
+                    "preferences.title",
+                    "workspace.settingsIntro",
+                ))
+                .child(transport_badge(snapshot, "workspace.localConfig")),
+        )
+        .child(
+            view()
+                .max_w(px(680.0))
+                .w_full()
+                .child(
+                    text(move || tr(snapshot, "workspace.preferenceGroup"))
+                        .mb(px(16.0))
+                        .px(px(2.0))
+                        .text_size(px(13.12))
+                        .line_height(px(19.68))
+                        .h(move || px(19.68 * font_scale()))
+                        .number_of_lines(1)
+                        .font_weight(FontWeight::BOLD),
+                )
+                .child(each(
+                    move || {
+                        snapshot.with(|s| {
+                            ["set_auto_copy", "set_recovery", "set_relay"]
+                                .into_iter()
+                                .filter_map(|action| {
+                                    s.settings
+                                        .iter()
+                                        .find(|entry| entry.action == action)
+                                        .cloned()
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    },
+                    |setting| setting.action.clone(),
+                    move |setting, _| setting_row(setting, snapshot),
+                ))
+                .child(settings_footer(snapshot, expanded))
+                .child(when(
+                    move || expanded.get(),
+                    move || {
+                        view()
+                            .child(advanced_settings(upload, snapshot))
+                            .child(view().mt(px(40.0)).child(appearance_settings(snapshot)))
+                            .child(
+                                view()
+                                    .mt(px(40.0))
+                                    .child(super::activity::diagnostics(snapshot)),
+                            )
+                            .child(view().mt(px(24.0)).child(update_settings(snapshot)))
+                    },
                 )),
         )
-        .child(super::activity::diagnostics(snapshot))
-        .child(update_settings(snapshot))
+}
+
+fn settings_footer(snapshot: Signal<NshSnapshot>, expanded: Signal<bool>) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .mt(px(28.8))
+        .child(
+            button()
+                .test_id("settings-more")
+                .accessibility_label(move || {
+                    Some(tr(snapshot, "workspace.advancedSettings").into())
+                })
+                .selected(expanded)
+                .on_press(move || expanded.update(|value| *value = !*value))
+                .min_h(px(44.0))
+                .justify_center()
+                .focus_visible(|s| s.bg(SELECTED))
+                .child(
+                    text(move || tr(snapshot, "workspace.advancedSettings"))
+                        .text_size(px(12.0))
+                        .text_color(ACCENT),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_4()
+                .child(when(
+                    move || snapshot.with(|s| s.status == tr(snapshot, "preferences.saved")),
+                    move || {
+                        text(move || tr(snapshot, "preferences.saved"))
+                            .test_id("settings-save-status")
+                            .text_size(px(11.52))
+                            .text_color(ACCENT)
+                    },
+                ))
+                .child(
+                    button()
+                        .test_id("save_preferences")
+                        .accessibility_label(move || Some(tr(snapshot, "preferences.save").into()))
+                        .disabled(move || snapshot.with(|s| s.busy))
+                        .on_press(move || {
+                            if !snapshot.with(|s| s.busy) {
+                                post("save_preferences", None);
+                            }
+                        })
+                        .min_h(px(44.0))
+                        .items_center()
+                        .justify_center()
+                        .px(px(16.0))
+                        .rounded(px(10.4))
+                        .border_1()
+                        .border_color(ACCENT)
+                        .bg(ACCENT)
+                        .disabled_style(|s| s.opacity(0.45))
+                        .focus_visible(|s| s.border_color(FOREGROUND))
+                        .child(
+                            text(move || tr(snapshot, "preferences.save"))
+                                .text_size(px(13.12))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(ACCENT_FOREGROUND),
+                        ),
+                ),
+        )
+}
+
+fn advanced_settings(
+    upload: Signal<InputDraft>,
+    snapshot: Signal<NshSnapshot>,
+) -> impl IntoElement {
+    view()
+        .test_id("advanced-settings")
+        .mt_4()
+        .child(each(
+            move || {
+                snapshot.with(|s| {
+                    s.settings
+                        .iter()
+                        .filter(|entry| {
+                            !matches!(
+                                entry.action.as_str(),
+                                "set_auto_copy" | "set_recovery" | "set_relay"
+                            )
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+            },
+            |setting| setting.action.clone(),
+            move |setting, _| setting_row(setting, snapshot),
+        ))
+        .child(upload_setting(upload, snapshot))
+        .child(action_button(
+            snapshot,
+            "preferences.pruneCache",
+            "prune_cache",
+            move || snapshot.with(|s| s.busy || s.cache_maintenance_running),
+        ))
 }
 
 fn appearance_settings(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
-    card()
+    view()
         .child(
-            text(move || tr(snapshot, "language.label"))
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD),
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .min_h(px(76.0))
+                .py(px(12.8))
+                .border_b_1()
+                .border_color(BORDER)
+                .child(
+                    text(move || tr(snapshot, "language.label"))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(13.6))
+                        .font_weight(FontWeight::BOLD),
+                )
+                .child(view().w(px(220.0)).child(language_select(snapshot))),
         )
-        .child(language_select(snapshot))
         .child(
-            text(move || tr(snapshot, "theme.label"))
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD),
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .min_h(px(76.0))
+                .py(px(12.8))
+                .border_b_1()
+                .border_color(BORDER)
+                .child(
+                    text(move || tr(snapshot, "theme.label"))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(13.6))
+                        .font_weight(FontWeight::BOLD),
+                )
+                .child(view().w(px(220.0)).child(theme_select(snapshot))),
         )
-        .child(theme_select(snapshot))
 }
 
 fn language_select(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
@@ -67,10 +239,10 @@ fn language_select(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
         .popup_class(POPUP_CLASS).item_class(ITEM_CLASS)
         .list_class("max-h-72")
         .search_class("m-2 p-2 border border-slate-400 rounded text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-900")
-        .trigger(view().w_full().min_h(px(42.0)).px_3().py_3().rounded_lg()
+        .trigger(view().w_full().min_h(px(44.0)).px_3().py_3().rounded_lg()
             .border_1().border_color(BORDER).bg(INPUT)
             .focus_visible(|style| style.border_color(ACCENT))
-            .child(text(move || snapshot.with(|s| locale_for(&s.locale).label())).text_sm().text_color(FOREGROUND)))
+            .child(text(move || snapshot.with(|s| locale_for(&s.locale).label())).text_size(px(13.12)).text_color(FOREGROUND)))
 }
 
 fn theme_select(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
@@ -100,7 +272,7 @@ fn theme_select(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
         .trigger(
             view()
                 .w_full()
-                .min_h(px(42.0))
+                .min_h(px(44.0))
                 .px_3()
                 .py_3()
                 .rounded_lg()
@@ -117,65 +289,109 @@ fn theme_select(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
                         });
                         tr(snapshot, key)
                     })
-                    .text_sm()
+                    .text_size(px(13.12))
                     .text_color(FOREGROUND),
                 ),
         )
 }
 
-fn setting_row(setting: ReadSignal<NshSettingSnapshot>) -> impl IntoElement {
+fn setting_row(
+    setting: ReadSignal<NshSettingSnapshot>,
+    snapshot: Signal<NshSnapshot>,
+) -> impl IntoElement {
     view()
-        .gap_2()
-        .py_3()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .min_h(px(76.0))
+        .py(px(12.8))
         .border_b_1()
         .border_color(BORDER)
         .child(
-            text(move || setting.with(|s| s.label.clone()))
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD),
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(
+                    text(move || setting.with(|s| s.label.clone()))
+                        .text_size(px(13.6))
+                        .font_weight(FontWeight::BOLD),
+                )
+                .child(
+                    text(move || setting_description(setting, snapshot))
+                        .mt(px(3.2))
+                        .text_size(px(11.52))
+                        .text_color(QUIET),
+                ),
         )
         .child(
             when(
-                move || setting.with(|s| s.bool_value.is_some()),
+                move || setting.with(|s| s.bool_value.is_some() || s.action == "set_relay"),
                 move || setting_switch(setting),
             )
-            .otherwise(move || setting_select(setting)),
+            .otherwise(move || view().w(px(180.0)).child(setting_select(setting))),
         )
 }
 
+fn setting_description(
+    setting: ReadSignal<NshSettingSnapshot>,
+    snapshot: Signal<NshSnapshot>,
+) -> String {
+    let key = setting.with(|s| match s.action.as_str() {
+        "set_auto_copy" => Some("preferences.autoCopyDescription"),
+        "set_recovery" => Some("preferences.receiveCacheDescription"),
+        "set_relay" => Some("preferences.relayDescription"),
+        _ => None,
+    });
+    key.map_or_else(
+        || setting.with(|s| s.value.clone()),
+        |key| tr(snapshot, key),
+    )
+}
+
 fn setting_switch(setting: ReadSignal<NshSettingSnapshot>) -> impl IntoElement {
+    let action = setting.with(|s| s.action.clone());
     switch()
+        .test_id(&action)
         .accessibility_label(move || Some(setting.with(|s| s.label.clone()).into()))
-        .checked(move || setting.with(|s| s.bool_value.unwrap_or(false)))
+        .checked(move || setting.with(|s| s.bool_value.unwrap_or(s.selected == "default")))
         .disabled(move || setting.with(|s| !s.enabled))
         .on_change(move |value: &bool| {
             if !setting.with(|s| s.enabled) {
                 return;
             }
-            post(
-                &setting.with(|s| s.action.clone()),
-                Some(if *value { "true" } else { "false" }),
-            );
+            let action = setting.with(|s| s.action.clone());
+            let next = if action == "set_relay" {
+                if *value { "default" } else { "disabled" }
+            } else if *value {
+                "true"
+            } else {
+                "false"
+            };
+            post(&action, Some(next));
         })
-        .track_class(
-            "w-10 h-6 rounded-full bg-slate-400 checked:bg-emerald-700 dark:checked:bg-emerald-300",
-        )
-        .thumb_class("size-5 rounded-full bg-white translate-x-0.5 checked:translate-x-4")
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .py_2()
-        .disabled_style(|style| style.opacity(0.45))
-        .focus_visible(|style| style.bg(SELECTED))
-        .child(
-            text(move || setting.with(|s| s.value.clone()))
-                .text_sm()
-                .text_color(FOREGROUND),
-        )
+        .track_style(|s| {
+            s.w(px(44.0))
+                .h(px(26.0))
+                .rounded_full()
+                .bg(SOFT)
+                .checked(|s| s.bg(ACCENT_STRONG))
+        })
+        .thumb_style(|s| {
+            s.size(px(18.0))
+                .m(px(4.0))
+                .rounded_full()
+                .bg(MUTED)
+                .checked(|s| s.translate_x(px(18.0)).bg(ACCENT_FOREGROUND))
+        })
+        .disabled_style(|s| s.opacity(0.45))
+        .focus_visible(|s| s.bg(SELECTED))
 }
 
 fn setting_select(setting: ReadSignal<NshSettingSnapshot>) -> impl IntoElement {
+    let action = setting.with(|s| s.action.clone());
     select()
+        .test_id(&action)
         .accessibility_label(move || Some(setting.with(|s| s.label.clone()).into()))
         .items(move || {
             setting.with(|s| {
@@ -200,7 +416,7 @@ fn setting_select(setting: ReadSignal<NshSettingSnapshot>) -> impl IntoElement {
         .trigger(
             view()
                 .w_full()
-                .min_h(px(42.0))
+                .min_h(px(44.0))
                 .px_3()
                 .py_3()
                 .rounded_lg()
@@ -210,7 +426,7 @@ fn setting_select(setting: ReadSignal<NshSettingSnapshot>) -> impl IntoElement {
                 .focus_visible(|style| style.border_color(ACCENT))
                 .child(
                     text(move || setting.with(|s| s.value.clone()))
-                        .text_sm()
+                        .text_size(px(13.12))
                         .text_color(FOREGROUND),
                 ),
         )
@@ -222,7 +438,7 @@ fn upload_setting(upload: Signal<InputDraft>, snapshot: Signal<NshSnapshot>) -> 
         .py_3()
         .child(
             text(move || format!("{} (MiB/s)", tr(snapshot, "preferences.uploadRate")))
-                .text_sm()
+                .text_size(px(13.12))
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .child(
@@ -261,12 +477,14 @@ fn update_settings(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
         .child(section_title(snapshot, "update.checkNow"))
         .child(
             text(format!("AlterSendmer {}", env!("CARGO_PKG_VERSION")))
-                .text_sm()
+                .test_id("app-version")
+                .text_size(px(13.12))
                 .text_color(MUTED),
         )
         .child(
             text(move || snapshot.with(|s| s.update_status.clone()))
-                .text_sm()
+                .test_id("update-status")
+                .text_size(px(13.12))
                 .text_color(MUTED),
         )
         .child(action_button(
@@ -286,4 +504,5 @@ fn update_settings(snapshot: Signal<NshSnapshot>) -> impl IntoElement {
                 )
             },
         ))
+        .child(action_button(snapshot, "donate", "sponsor", || false))
 }
