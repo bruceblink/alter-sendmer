@@ -36,7 +36,7 @@ class LinuxDriver:
         "upstream_limitation": "accesskit_atspi_common 0.19.1 can report raw ENABLED for a disabled button",
         "effective_enabled": "For action controls: raw_enabled AND live Action.get_n_actions() > 0; raw_enabled and action_count are retained separately",
         "empty_edit": "Only explicit inspect_empty_edit performs the reversible real input probe; ordinary clipboard reads do not certify empty text",
-        "input": "set_text verifies focus and exact native text before success; attempt_text only dispatches a bounded real edit and delegates result verification to the case",
+        "input": "set_text resolves fresh native nodes by PID and exact accessible ID after focus/input changes and verifies exact text; attempt_text delegates result verification to the case",
         "request_deadline_seconds": 25,
         "native_stack_dump_seconds": 20,
         "request_deadline": "SIGALRM bounds Python dispatch; individual AT-SPI calls retain their 1500ms timeout; each request is journaled without input values",
@@ -161,6 +161,7 @@ class LinuxDriver:
             "enabled_basis": "raw_enabled_and_live_action" if needs_action else "raw_enabled",
             "offscreen": not states.contains(Atspi.StateType.SHOWING),
             "focused": states.contains(Atspi.StateType.FOCUSED),
+            "selected": states.contains(Atspi.StateType.SELECTED),
             "states": [state.value_nick for state in states.get_states()],
         }
         if role in ("check box", "toggle button"):
@@ -189,7 +190,12 @@ class LinuxDriver:
                 role = self.role_names.get(native_role, native_role)
                 if match.get("role") and match["role"] != role:
                     continue
-                if not element.get_state_set().contains(Atspi.StateType.SHOWING):
+                if match.get("exact_id") and not exact_id:
+                    continue
+                states = element.get_state_set()
+                if not match.get("include_offscreen") and not states.contains(Atspi.StateType.SHOWING):
+                    continue
+                if match.get("focused") and not states.contains(Atspi.StateType.FOCUSED):
                     continue
                 control = match.get("control")
                 if control:
@@ -270,18 +276,34 @@ class LinuxDriver:
         self.activate_window(pid)
         run("xdotool", "key", "--clearmodifiers", "space")
 
-    def focus_edit(self, pid: int, element) -> None:
-        self.activate_window(pid)
-        component = element.get_component_iface()
-        if component is None or not component.grab_focus():
-            raise RuntimeError("The native input did not accept focus for copying")
+    @staticmethod
+    def edit_identity(element) -> dict:
+        # NSH may recreate accessible nodes after focus/input updates. Save
+        # the semantic ID, not an AT-SPI object path or a stale state snapshot.
+        identifier = element.get_accessible_id() or ""
+        if not identifier or LinuxDriver.role_names.get(element.get_role_name()) != "Edit":
+            raise RuntimeError("Native editable control requires a stable accessible ID")
+        return {"id": identifier, "role": "Edit", "exact_id": True}
+
+    def focused_edit(self, pid: int, identity: dict):
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
             self.pump()
-            if self.summary(element)["focused"]:
-                return
+            element = self.find_in(self.roots(pid), {**identity, "focused": True})
+            if element is not None:
+                return element
             time.sleep(0.03)
-        raise RuntimeError("The requested native input never became focused")
+        raise RuntimeError("The requested native input is not focused")
+
+    def focus_edit(self, pid: int, identity: dict):
+        self.activate_window(pid)
+        # Resolve after foreground activation, which can invalidate the old
+        # object. Request focus once, then verify a newly resolved live node.
+        element = self.required(pid, identity, False)
+        component = element.get_component_iface()
+        if component is None or not component.grab_focus():
+            raise RuntimeError("The native input did not accept focus")
+        return self.focused_edit(pid, identity)
 
     def restore_clipboard(self, original_owner: int, original: bytes) -> None:
         if original_owner:
@@ -294,9 +316,13 @@ class LinuxDriver:
                 raise RuntimeError("The previously empty clipboard selection was not restored")
 
     def value(self, pid: int, element) -> str:
+        return self.value_for(pid, self.edit_identity(element))
+
+    def value_for(self, pid: int, identity: dict, *, retain_focus: bool = False) -> str:
+        element = self.focused_edit(pid, identity) if retain_focus else self.required(pid, identity, False)
         text = element.get_text_iface()
         if text is not None:
-            return text.get_text(0, -1)
+            return Atspi.Text.get_text(text, 0, -1)
         if self.summary(element)["role"] != "Edit":
             raise RuntimeError("The native control has no readable Text interface")
         # NSH 0.7.2 supplies AccessKit Node.value without TextRuns, so its Linux
@@ -306,7 +332,10 @@ class LinuxDriver:
         original = self.clipboard_read() if original_owner else b""
         marker = f"alter-sendmer-read-probe-{uuid.uuid4()}".encode("ascii")
         try:
-            self.focus_edit(pid, element)
+            if retain_focus:
+                self.focused_edit(pid, identity)
+            else:
+                self.focus_edit(pid, identity)
             self.clipboard_write(marker)
             run("xdotool", "key", "--clearmodifiers", "ctrl+a", "ctrl+c")
             deadline = time.monotonic() + 2
@@ -314,8 +343,7 @@ class LinuxDriver:
                 self.pump()
                 copied = self.clipboard_read()
                 if copied != marker:
-                    if not self.summary(element)["focused"]:
-                        raise RuntimeError("Native focus changed while reading the input")
+                    self.focused_edit(pid, identity)
                     if not copied:
                         raise RuntimeError("An empty input requires a native Text interface or the explicit reversible empty-input probe")
                     return copied.decode("utf-8")
@@ -330,6 +358,7 @@ class LinuxDriver:
         element = self.required(pid, request["match"])
         if self.summary(element)["role"] != "Edit" or not element.get_state_set().contains(Atspi.StateType.EDITABLE):
             raise RuntimeError("The reversible probe requires the real editable receive-ticket input")
+        identity = self.edit_identity(element)
         initial_primary = self.required(pid, request["disabled_match"])
         if self.summary(initial_primary)["enabled"]:
             raise RuntimeError("The empty-input probe requires an initially disabled receive action")
@@ -338,7 +367,7 @@ class LinuxDriver:
         marker = f"native-empty-edit-{uuid.uuid4()}".encode("ascii")
         pasted, before, restored = False, None, False
         try:
-            self.focus_edit(pid, element)
+            self.focus_edit(pid, identity)
             run("xdotool", "key", "--clearmodifiers", "ctrl+End")
             self.clipboard_write(marker)
             marker_owner = clipboard_owner()
@@ -353,8 +382,9 @@ class LinuxDriver:
                 # so an unchanged marker cannot stand in for a real copy.
                 if clipboard_owner() != marker_owner:
                     copied = self.clipboard_read()
-                    if not copied.endswith(marker) or not self.summary(element)["focused"]:
-                        raise RuntimeError("The native copy did not confirm the appended unique marker and input focus")
+                    self.focused_edit(pid, identity)
+                    if not copied.endswith(marker):
+                        raise RuntimeError("The native copy did not confirm the appended unique marker")
                     before = copied[:-len(marker)]
                     break
                 time.sleep(0.05)
@@ -372,7 +402,7 @@ class LinuxDriver:
         finally:
             try:
                 if pasted:
-                    self.focus_edit(pid, element)
+                    self.focus_edit(pid, identity)
                     run("xdotool", "key", "--clearmodifiers", "ctrl+z")
                     deadline = time.monotonic() + 3
                     while time.monotonic() < deadline:
@@ -381,7 +411,7 @@ class LinuxDriver:
                         if before == b"" and control is not None and not self.summary(control)["enabled"]:
                             restored = True
                             break
-                        if before and self.value(pid, element).encode("utf-8") == before:
+                        if before and self.value_for(pid, identity, retain_focus=True).encode("utf-8") == before:
                             restored = True
                             break
                         time.sleep(0.05)
@@ -403,11 +433,12 @@ class LinuxDriver:
         return self.edit_text(pid, element, value, verify_accepted=True)
 
     def edit_text(self, pid: int, element, value: str, *, verify_accepted: bool) -> dict:
+        identity = self.edit_identity(element)
         original_owner = clipboard_owner()
         original = self.clipboard_read() if original_owner else b""
         mechanism = "Native Ctrl+A / clipboard paste" if value else "Native Ctrl+A / BackSpace"
         try:
-            self.focus_edit(pid, element)
+            self.focus_edit(pid, identity)
             if value:
                 self.clipboard_write(value)
                 run("xdotool", "key", "--clearmodifiers", "--delay", "100", "ctrl+a", "ctrl+v")
@@ -417,17 +448,15 @@ class LinuxDriver:
             # A rejected edit cannot be certified by its unchanged old value.
             settle = time.monotonic() + 1
             while time.monotonic() < settle:
-                self.pump()
-                if not self.summary(element)["focused"]:
-                    raise RuntimeError("Native focus changed during the requested input edit")
+                self.focused_edit(pid, identity)
                 time.sleep(0.04)
             if verify_accepted:
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:
-                    if not self.summary(element)["focused"]:
-                        raise RuntimeError("Native focus changed before input readback")
-                    observed = self.value(pid, element)
-                    if observed == value and self.summary(element)["focused"]:
+                    self.focused_edit(pid, identity)
+                    observed = self.value_for(pid, identity, retain_focus=True)
+                    self.focused_edit(pid, identity)
+                    if observed == value:
                         break
                     time.sleep(0.05)
                 else:
@@ -474,44 +503,162 @@ class LinuxDriver:
             time.sleep(0.03)
         raise RuntimeError("The owned clipboard writer did not publish its text")
 
+    def active_dialog(self, pid: int):
+        """Resolve the foreground chooser, including a separate GTK portal PID."""
+        window = run("xdotool", "getactivewindow", check=False)
+        if not window or window == self.window(pid):
+            return None
+        owner = run("xdotool", "getwindowpid", window, check=False)
+        title = run("xdotool", "getwindowname", window, check=False)
+        if not owner.isdecimal() or not title:
+            return None
+        owner_pid = int(owner)
+        # A dialog from the other test instance must never be operated.
+        if owner_pid != pid:
+            try:
+                executable = Path(os.readlink(f"/proc/{owner_pid}/exe")).name
+            except OSError:
+                return None
+            if executable != "xdg-desktop-portal-gtk":
+                return None
+        for element in self.elements(self.roots(owner_pid)):
+            try:
+                if element.get_role() in (Atspi.Role.FILE_CHOOSER, Atspi.Role.DIALOG) and element.get_name() == title and not self.summary(element)["offscreen"]:
+                    if run("xdotool", "getactivewindow", check=False) == window:
+                        return window, int(owner), title, element
+            except GLib.Error:
+                continue
+        return None
+
+    def chooser_closed(self, pid: int, window: str, owner: int) -> bool:
+        # Action success is not modal dismissal. Require the original window
+        # to disappear and the intended main window to regain the foreground.
+        if run("xdotool", "getactivewindow", check=False) != self.window(pid):
+            return False
+        visible = run("xdotool", "search", "--onlyvisible", "--pid", str(owner), check=False)
+        return window not in visible.split()
+
+    def wait_chooser_closed(self, pid: int, window: str, owner: int, seconds: float) -> bool:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if self.chooser_closed(pid, window, owner):
+                return True
+            time.sleep(0.08)
+        return False
+
+    def click_chooser_button(self, pid: int, identity: tuple, button) -> None:
+        window, owner, title = identity
+        state = self.summary(button)
+        if not state["enabled"] or state["offscreen"]:
+            raise RuntimeError("The native chooser acceptance button is not enabled and visible")
+        component = button.get_component_iface()
+        if component is None:
+            raise RuntimeError("The native chooser acceptance button has no screen geometry")
+        bounds = Atspi.Component.get_extents(component, Atspi.CoordType.SCREEN)
+        geometry = client_geometry(window)
+        x, y = bounds.x + bounds.width // 2, bounds.y + bounds.height // 2
+        if (bounds.width <= 0 or bounds.height <= 0 or
+                not geometry["screen_x"] <= x < geometry["screen_x"] + geometry["width"] or
+                not geometry["screen_y"] <= y < geometry["screen_y"] + geometry["height"]):
+            raise RuntimeError("The native chooser acceptance button is outside the verified modal client")
+        current = self.active_dialog(pid)
+        if current is None or current[:3] != identity:
+            raise RuntimeError("Native chooser identity or foreground changed before click")
+        run("xdotool", "mousemove", str(x), str(y), "click", "1")
+
     def dialog(self, pid: int, request: dict) -> dict:
         deadline = time.monotonic() + 12
-        dialog = None
-        while time.monotonic() < deadline and dialog is None:
-            for element in self.elements(self.roots()):
-                try:
-                    if element.get_role() in (Atspi.Role.FILE_CHOOSER, Atspi.Role.DIALOG) and not self.summary(element)["offscreen"]:
-                        dialog = element
-                        break
-                except GLib.Error:
-                    continue
-            if dialog is None:
+        observed = None
+        while time.monotonic() < deadline and observed is None:
+            observed = self.active_dialog(pid)
+            if observed is None:
                 time.sleep(0.1)
-        if dialog is None:
-            raise RuntimeError("A real Linux file chooser did not appear on the private desktop")
-        title = dialog.get_name()
-        dialog.get_component_iface().grab_focus()
-        run("xdotool", "key", "--clearmodifiers", "ctrl+l")
-        time.sleep(0.15)
-        focused = next((item for item in self.elements([dialog]) if self.summary(item)["focused"]), None)
-        if focused is None or focused.get_editable_text_iface() is None:
-            raise RuntimeError("The native file chooser location field is unavailable")
-        if not focused.get_editable_text_iface().set_text_contents(str(Path(request["path"]).resolve())):
-            raise RuntimeError("The native file chooser rejected the fixture path")
-        if request["kind"] == "directory":
+        if observed is None:
+            raise RuntimeError("A foreground native Linux file chooser did not appear on the private desktop")
+        window, owner, title, _ = observed
+        accepted = False
+
+        def current_dialog():
+            current = self.active_dialog(pid)
+            if current is None or current[:3] != (window, owner, title):
+                raise RuntimeError("Native chooser identity or foreground changed")
+            return current[3]
+
+        try:
+            # The GTK location entry is created asynchronously by Ctrl+L.
+            # Do not focus the dialog container itself or retain its old tree.
+            current_dialog()
+            run("xdotool", "key", "--clearmodifiers", "ctrl+l")
+            deadline = time.monotonic() + 3
+            entry = None
+            while time.monotonic() < deadline:
+                for element in self.elements([current_dialog()]):
+                    try:
+                        if element.get_state_set().contains(Atspi.StateType.FOCUSED) and element.get_editable_text_iface() is not None:
+                            entry = element
+                            break
+                    except GLib.Error:
+                        continue
+                if entry is not None:
+                    break
+                time.sleep(0.08)
+            if entry is None:
+                raise RuntimeError("The foreground native file chooser location field is unavailable")
+            path = str(Path(request["path"]).resolve())
+            if not entry.get_editable_text_iface().set_text_contents(path):
+                raise RuntimeError("The native file chooser rejected the fixture path")
+            # Read back the live focused entry, never infer acceptance from
+            # EditableText's return code alone.
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                confirmed = False
+                for element in self.elements([current_dialog()]):
+                    try:
+                        if element.get_state_set().contains(Atspi.StateType.FOCUSED):
+                            iface = element.get_text_iface()
+                            if iface is not None and Atspi.Text.get_text(iface, 0, -1) == path:
+                                confirmed = True
+                                break
+                    except GLib.Error:
+                        continue
+                if confirmed:
+                    break
+                time.sleep(0.08)
+            else:
+                raise RuntimeError("The foreground chooser did not read back the complete fixture path")
+            # The GTK location entry handles Return to commit a typed path.
+            # An accessibility button action can report true while leaving the
+            # modal open (observed in CI). Submit the verified live field first.
+            current_dialog()
             run("xdotool", "key", "--clearmodifiers", "Return")
-            time.sleep(0.3)
-        accept = None
-        for name in (request.get("accept", ""), "Open", "Select", "Select Folder", "Choose"):
-            accept = self.find_in([dialog], {"name": name, "role": "Button"})
-            if accept is not None:
-                break
-        if accept is None:
-            raise RuntimeError("The native file chooser acceptance button is unavailable")
-        action = accept.get_action_iface()
-        if action is None or not action.do_action(0):
-            raise RuntimeError("The native file chooser did not accept its button action")
-        return {"title": title, "kind": request["kind"], "mechanism": "Linux native file chooser / AT-SPI"}
+            if self.wait_chooser_closed(pid, window, owner, 1.2):
+                accepted = True
+                return {"title": title, "kind": request["kind"], "mechanism": "Linux foreground GTK chooser / AT-SPI path readback / Return / verified modal dismissal", "chooser_pid": owner}
+            # For a directory, Return may navigate rather than select. Use
+            # the still-live chooser's real, visible acceptance button once.
+            # For a file, do not replay a potentially in-flight submission.
+            if request["kind"] != "directory":
+                raise RuntimeError("The native file chooser did not close after submitting the verified location")
+            accept = None
+            for name in (request.get("accept", ""), "Open", "Select", "Select Folder", "Choose", "Save"):
+                if name:
+                    accept = self.find_in([current_dialog()], {"name": name, "role": "Button"})
+                    if accept is not None:
+                        break
+            if accept is None:
+                raise RuntimeError("The foreground native file chooser acceptance button is unavailable")
+            self.click_chooser_button(pid, (window, owner, title), accept)
+            if not self.wait_chooser_closed(pid, window, owner, 3):
+                raise RuntimeError("The native directory chooser did not close after the acceptance click")
+            accepted = True
+            return {"title": title, "kind": request["kind"], "mechanism": "Linux foreground GTK chooser / AT-SPI path readback / native button click / verified modal dismissal", "chooser_pid": owner}
+        finally:
+            # A failed chooser must not keep blocking unrelated test cases.
+            # Cancel only the exact foreground chooser that we identified.
+            if not accepted:
+                current = self.active_dialog(pid)
+                if current is not None and current[:3] == (window, owner, title):
+                    run("xdotool", "key", "--clearmodifiers", "Escape")
 
     def request(self, request: dict):
         self.request_sequence += 1

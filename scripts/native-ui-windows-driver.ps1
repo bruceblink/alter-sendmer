@@ -20,6 +20,7 @@ public static class NativeAcceptanceWin {
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Point p);
     [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref Point p);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int d, uint f);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
@@ -201,7 +202,7 @@ function Find-Visible($Match, $Within = $null) {
     $matches = @()
     foreach ($root in $roots) {
         foreach ($element in (Elements $root)) {
-            if (-not $element.Current.IsOffscreen -and (Matches $element $Match)) { $matches += $element }
+            if (($Match.include_offscreen -or -not $element.Current.IsOffscreen) -and (Matches $element $Match)) { $matches += $element }
         }
     }
     if ($Match.id) {
@@ -321,10 +322,85 @@ function Summary($Control) {
     $result.action_count = $actionPatterns.Count
     $result.action_patterns = $actionPatterns
     $pattern = $null
+    if ($Control.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+        $result.selected = $pattern.Current.IsSelected
+    }
+    $pattern = $null
     if ($Control.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
         $result.checked = $pattern.Current.ToggleState -eq [Windows.Automation.ToggleState]::On
     }
     return $result
+}
+
+function Edit-Identity($Control) {
+    $current = $Control.Current
+    if ($current.ControlType -ne [Windows.Automation.ControlType]::Edit -or
+        $current.ProcessId -ne $script:targetProcess.Id) {
+        throw 'The native edit does not belong to the target process.'
+    }
+    $native = [IntPtr]$current.NativeWindowHandle
+    $owner = if ($native -ne [IntPtr]::Zero) { [NativeAcceptanceWin]::GetAncestor($native, 2) } else { $script:handle }
+    if ($native -eq [IntPtr]::Zero -and -not $current.AutomationId) {
+        throw 'The virtual native edit has no stable AutomationId.'
+    }
+    return @{
+        processId = $current.ProcessId; id = $current.AutomationId
+        native = $native; owner = $owner
+    }
+}
+
+function Focused-Edit($Identity) {
+    # AccessKit may replace a UIA provider object during a focus or input
+    # update. Obtain the focused element from UIA again, not the old object.
+    $deadline = [DateTime]::UtcNow.AddSeconds(2)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        try {
+            if ([NativeAcceptanceWin]::GetForegroundWindow() -ne $Identity.owner) {
+                Start-Sleep -Milliseconds 40
+                continue
+            }
+            $focused = [Windows.Automation.AutomationElement]::FocusedElement
+            # Some UIA providers expose the focused virtual node only in
+            # their refreshed subtree. Accept it only with the same exact ID,
+            # process, live focus and owner checks below.
+            if ($Identity.native -eq [IntPtr]::Zero -and
+                ($null -eq $focused -or $focused.Current.AutomationId -cne $Identity.id)) {
+                $condition = [Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::AutomationIdProperty, $Identity.id)
+                $main = [Windows.Automation.AutomationElement]::FromHandle($Identity.owner)
+                $matches = @($main.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
+                    Where-Object { $_.Current.HasKeyboardFocus -and $_.Current.ProcessId -eq $Identity.processId })
+                if ($matches.Count -eq 1) { $focused = $matches[0] }
+            }
+            if ($null -ne $focused) {
+                $current = $focused.Current
+                if ($current.ProcessId -eq $Identity.processId -and
+                    $current.ControlType -eq [Windows.Automation.ControlType]::Edit -and
+                    $current.HasKeyboardFocus -and
+                    $current.AutomationId -ceq $Identity.id -and
+                    ([IntPtr]$current.NativeWindowHandle) -eq $Identity.native) {
+                    # A native picker field has a distinct HWND; a virtual
+                    # NSH field must still belong to the target main window.
+                    $owner = if ($Identity.native -ne [IntPtr]::Zero) {
+                        [NativeAcceptanceWin]::GetAncestor($Identity.native, 2)
+                    } else {
+                        $ancestor = $focused
+                        while ($null -ne $ancestor -and $ancestor.Current.NativeWindowHandle -eq 0) {
+                            $ancestor = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($ancestor)
+                        }
+                        if ($null -ne $ancestor) {
+                            [NativeAcceptanceWin]::GetAncestor([IntPtr]$ancestor.Current.NativeWindowHandle, 2)
+                        } else { [IntPtr]::Zero }
+                    }
+                    if ($owner -eq $Identity.owner) { return $focused }
+                }
+            }
+        } catch [Windows.Automation.ElementNotAvailableException] {
+            # Retry only the read. Never replay a paste or other mutation.
+        }
+        Start-Sleep -Milliseconds 40
+    }
+    throw 'The requested native edit did not retain verified keyboard focus.'
 }
 
 function Edit-Text($Control, [string]$Value, [bool]$VerifyAccepted) {
@@ -332,13 +408,10 @@ function Edit-Text($Control, [string]$Value, [bool]$VerifyAccepted) {
     $hadUnicodeText = [Windows.Forms.Clipboard]::ContainsText([Windows.Forms.TextDataFormat]::UnicodeText)
     $unicodeTextBefore = if ($hadUnicodeText) { [Windows.Forms.Clipboard]::GetText([Windows.Forms.TextDataFormat]::UnicodeText) } else { $null }
     try {
-        $native = [IntPtr]$Control.Current.NativeWindowHandle
-        $owner = if ($native -ne [IntPtr]::Zero) { [NativeAcceptanceWin]::GetAncestor($native, 2) } else { $script:handle }
-        [void][NativeAcceptanceWin]::SetForegroundWindow($owner)
+        $identity = Edit-Identity $Control
+        [void][NativeAcceptanceWin]::SetForegroundWindow($identity.owner)
         $Control.SetFocus()
-        $deadline = [DateTime]::UtcNow.AddSeconds(2)
-        while (-not $Control.Current.HasKeyboardFocus -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 30 }
-        if (-not $Control.Current.HasKeyboardFocus) { throw 'The real native input did not acquire keyboard focus.' }
+        $null = Focused-Edit $identity
         # NSH's UIA string ValuePattern can expose a setter without delivering
         # an input event. Use the same keyboard path as a desktop user.
         if ($Value.Length) {
@@ -351,15 +424,22 @@ function Edit-Text($Control, [string]$Value, [bool]$VerifyAccepted) {
         # clearing probes delegate their outcome to explicit case assertions.
         $settle = [DateTime]::UtcNow.AddSeconds(1)
         while ([DateTime]::UtcNow -lt $settle) {
-            if (-not $Control.Current.HasKeyboardFocus) { throw 'Native focus changed during the requested input edit.' }
+            $null = Focused-Edit $identity
             Start-Sleep -Milliseconds 40
         }
         if ($VerifyAccepted) {
             $confirmed = $false
             $deadline = [DateTime]::UtcNow.AddSeconds(3)
             while ([DateTime]::UtcNow -lt $deadline) {
-                if (-not $Control.Current.HasKeyboardFocus) { throw 'Native focus changed before input readback.' }
-                if ([string](Read-Value $Control) -ceq $Value -and $Control.Current.HasKeyboardFocus) {
+                $live = Focused-Edit $identity
+                try {
+                    $observed = [string](Read-Value $live)
+                } catch [Windows.Automation.ElementNotAvailableException] {
+                    Start-Sleep -Milliseconds 40
+                    continue
+                }
+                $null = Focused-Edit $identity
+                if ($observed -ceq $Value) {
                     $confirmed = $true
                     break
                 }

@@ -53,6 +53,20 @@ def key(capture: dict, reference: bool) -> tuple:
     return (capture["view"], capture["theme"], capture["locale"], geometry["width"], geometry["height"])
 
 
+def verify_functional_state(view: str, reference: dict, native: dict) -> None:
+    ref = reference.get("assertions", {})
+    real = native.get("assertions", {})
+    if view == "settings-save-footer":
+        if not (ref.get("auto_copy_ticket") is False and ref.get("save_acknowledged") is True
+                and ref.get("toast_visible") is True and real.get("auto_copy_ticket") is False
+                and real.get("persisted") is True and real.get("save_footer_visible") is True):
+            raise RuntimeError("Settings screenshot lacks matching change, save, or persistence evidence")
+    elif view == "workspace-invalid-ticket":
+        if not (ref.get("input") == real.get("input") == "bad" and ref.get("form_error_visible") is True
+                and real.get("native_value_confirmed") is True and real.get("error") == "票据无效或已过期"):
+            raise RuntimeError("Short-ticket screenshot lacks matching input and rejection evidence")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path, help="Existing platform's native evidence directory")
@@ -119,8 +133,17 @@ def main() -> int:
                 for theme in ("dark", "light")
                 for width, height in ((1024, 720), (760, 560), (1440, 1024))
             }
-            if len(baseline["captures"]) != 18 or {key(item, True) for item in baseline["captures"]} != expected:
-                raise RuntimeError("The original prototype capture must contain all 18 reference states")
+            functional = {
+                "settings-save-footer": ("settings_saved_after_change", 760, 560),
+                "workspace-invalid-ticket": ("short_ticket_rejected", 1024, 720),
+            }
+            expected.update(
+                (view, theme, "zh-CN", width, height)
+                for view, (_, width, height) in functional.items()
+                for theme in ("dark", "light")
+            )
+            if len(baseline["captures"]) != len(expected) or {key(item, True) for item in baseline["captures"]} != expected:
+                raise RuntimeError("The original prototype capture must contain all 22 static and functional reference states")
             if not set(candidates).issubset(expected):
                 raise RuntimeError("The native inventory contains an unexpected comparison state")
             for item in baseline["captures"]:
@@ -133,10 +156,17 @@ def main() -> int:
                 actual = picture(native_path.parent, captured)
                 view, theme, locale, width, height = identity
                 destination = root / "visual-comparison" / f"{view}-{theme}-{width}x{height}"
+                expected_state = functional[view][0] if view in functional else "idle"
+                if item.get("asserted_state") != expected_state or captured.get("asserted_state") != expected_state:
+                    raise RuntimeError(f"Reference/native state mismatch: {identity}")
+                verify_functional_state(view, item, captured)
+                state_notes = {
+                    "settings-save-footer": "Actual changed setting, scrolled save footer and persisted native configuration; original prototype toast versus native footer acknowledgement are reviewed, not hidden.",
+                    "workspace-invalid-ticket": "Same harmless short input and actual rejected submit; prototype field error versus native preflight feedback are reviewed, not treated as identical text.",
+                }
                 note = (
                     f"Same runner; {view}, {theme}, {locale}, {width}x{height} client pixels. "
-                    "Original prototype demo data compared with real idle native state. "
-                    "Native settings are configured through the real UI; active/history demo rows are not fabricated."
+                    + state_notes.get(view, "Original prototype demo data compared with real idle native state. Native settings are configured through the real UI; active/history demo rows are not fabricated.")
                 )
                 subprocess.run(
                     [str(python), str(scripts / "compare-ui-screenshots.py"), str(source), str(actual),
@@ -147,13 +177,14 @@ def main() -> int:
                 report["pairs"].append({
                     "view": view, "theme": theme, "locale": locale, "width": width, "height": height,
                     "directory": str(destination.relative_to(root)),
+                    "asserted_state": expected_state, "reference_assertions": item["assertions"], "native_assertions": captured["assertions"],
                     "reference_sha256": metrics["reference_sha256"],
                     "implementation_sha256": metrics["implementation_sha256"],
                     "mean_absolute_rgb_difference": metrics["mean_absolute_rgb_difference"],
                     "pixels_different_by_more_than_16_fraction": metrics["pixels_different_by_more_than_16_fraction"],
                 })
-            if native["status"] != "passed" or report["missing_native"] or len(report["pairs"]) != 18:
-                raise RuntimeError("The native capture did not provide all 18 verified prototype comparison states")
+            if native["status"] != "passed" or report["missing_native"] or len(report["pairs"]) != len(expected):
+                raise RuntimeError("The native capture did not provide all 22 verified static and functional prototype comparison states")
             report["status"] = "captured_and_compared"
     except BaseException as error:
         report["status"] = "failed"

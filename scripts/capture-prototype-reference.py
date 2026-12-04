@@ -31,6 +31,21 @@ def rendered_fonts(session):
     return result
 
 
+def capture_functional(page, metadata, output, view, theme, width, height, asserted_state, assertions, errors):
+    measurements = page.evaluate("() => ({width: innerWidth, height: innerHeight, dpr: devicePixelRatio, scrollTop: document.querySelector('.main-content').scrollTop})")
+    if (measurements["width"], measurements["height"], measurements["dpr"]) != (width, height, 1) or errors:
+        raise RuntimeError("Invalid functional reference viewport or browser error")
+    name = f"prototype-{view}-{theme}-{width}x{height}.png"
+    page.screenshot(path=str(output / name))
+    metadata["captures"].append({
+        "file": name, "view": view, "theme": theme, "locale": "zh-CN",
+        "state": "original prototype interaction; not a production assertion",
+        "asserted_state": asserted_state, "assertions": assertions,
+        "measurements": measurements, "sha256": hashlib.sha256((output / name).read_bytes()).hexdigest(),
+        "page_errors": list(errors),
+    })
+
+
 def capture_reference(output, dimensions, executable=None):
     root = Path(__file__).resolve().parents[1]
     prototype = root / "prototypes/native-transfer-workspace"
@@ -107,11 +122,34 @@ def capture_reference(output, dimensions, executable=None):
                         metadata["captures"].append({
                             "file": name, "view": view, "theme": theme, "locale": "zh-CN",
                             "state": "original demo content; no production transfer assertion",
+                            "asserted_state": "idle", "assertions": {},
                             "measurements": measurements,
                             "rendered_fonts": fonts,
                             "sha256": hashlib.sha256((output / name).read_bytes()).hexdigest(),
                             "page_errors": list(errors),
                         })
+                    # Exercise the original design's own event handlers. Do
+                    # not alter DOM/style/source or fabricate native events.
+                    if (width, height) == (760, 560):
+                        page.locator('label[for="clipboard-toggle"]').click()
+                        if page.locator("#clipboard-toggle").is_checked():
+                            raise RuntimeError("Prototype automatic-copy setting did not change")
+                        page.locator('#settings-form button[type="submit"]').click()
+                        if page.locator("#save-state").inner_text() != "设置已保存":
+                            raise RuntimeError("Prototype save acknowledgement not observed")
+                        page.locator("#toast").wait_for(state="visible")
+                        capture_functional(page, metadata, output, "settings-save-footer", theme, width, height,
+                                           "settings_saved_after_change", {"auto_copy_ticket": False, "save_acknowledged": True, "toast_visible": True}, errors)
+                    if (width, height) == (1024, 720):
+                        page.locator('[data-view="workspace"]').click()
+                        page.locator(".main-content").press("Control+Home")
+                        page.locator("#ticket-input").fill("bad")
+                        page.locator('#ticket-form button[type="submit"]').click()
+                        page.locator("#ticket-error").wait_for(state="visible")
+                        if not page.locator("#ticket-form.has-error").count() or page.locator("#ticket-input").input_value() != "bad":
+                            raise RuntimeError("Prototype short-ticket rejection was not observed")
+                        capture_functional(page, metadata, output, "workspace-invalid-ticket", theme, width, height,
+                                           "short_ticket_rejected", {"input": "bad", "form_error_visible": True}, errors)
                     session.detach()
                     context.close()
         finally:
