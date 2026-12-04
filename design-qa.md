@@ -279,3 +279,31 @@ IME, installation and high-DPI acceptance remain outstanding.
 The extended gate has not yet established a visual pass. Each new comparison
 must be produced by the same candidate and runner, verified by hashes and
 dimensions, and reviewed for clipping, spacing, typography, color and feedback.
+
+
+### PR #6 CI follow-up, 2026-12-04
+
+[Run 47245563913](https://github.com/bruceblink/alter-sendmer/actions/runs/47245563913)
+failed both native desktop workflows. The Linux build passed all 103 Rust
+tests and the 11 driver regressions. The functional reports recorded settings
+persistence failures on both Windows and Linux, while their archived profile
+files actually contained French locale and light theme. The previous
+immediate assertion raced the native state write. The capture reports also
+recorded JSONDecodeError while polling preferences (Windows 0/22, Linux 11/22).
+The app writes configuration using fs::write; a read can observe an empty
+or incomplete file. Bounded polling must require the complete expected
+values and must never certify an incomplete read or a missing expected key.
+
+Linux diagnostics reached the real GTK chooser's path entry but failed on
+the name collision between Atspi.Accessible.get_text (interface accessor)
+and Atspi.Text.get_text (text operation). Call the latter explicitly while
+retaining the existing native readback requirement. The remaining Linux
+update and exit failures followed the unsuccessful modal workflow; full
+verification still requires a new native run.
+
+This follow-up adds four deterministic regression tests (15 total passed
+locally), uses the bounded read-only preference checks for both runners,
+waits for real locale/theme persistence and localized navigation, and fixes
+both native Text call sites. Python compilation and git diff --check passed.
+No application code, protocol, recovery semantics, screenshot requirements,
+or request deadlines were relaxed. This is not a complete UI acceptance.

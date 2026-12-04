@@ -3,9 +3,11 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
 from unittest.mock import Mock, patch
 
 from native_ui_linux import LinuxDriver, Atspi, GLib
+from native_acceptance_state import preferences_match, display_preferences_match
 
 
 class Node:
@@ -136,6 +138,54 @@ class VisualStateRegression(unittest.TestCase):
         for change in ({"input": "different"}, {"native_value_confirmed": False}, {"error": ""}):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 self.verify("workspace-invalid-ticket", reference, {"assertions": {**native["assertions"], **change}})
+
+
+class PersistenceRegression(unittest.TestCase):
+    def test_incomplete_json_is_not_success_and_final_values_are_required(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            config = profile / "config"
+            config.mkdir()
+            path = config / "preferences.json"
+            expected = {"auto_copy_ticket": True, "relay": "disabled"}
+            self.assertFalse(preferences_match(profile, expected))
+            for partial in ("", "{", '{"auto_copy_ticket": true}', "[]", "null"):
+                path.write_text(partial, encoding="utf-8")
+                self.assertFalse(preferences_match(profile, expected))
+            path.write_text('{"auto_copy_ticket": true, "relay": "disabled"}', encoding="utf-8")
+            self.assertTrue(preferences_match(profile, expected))
+
+    def test_missing_expected_key_does_not_match_null(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            (profile / "config").mkdir()
+            (profile / "config/preferences.json").write_text("{}", encoding="utf-8")
+            self.assertFalse(preferences_match(profile, {"limit": None}))
+
+    def test_display_preferences_must_both_match(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            config = profile / "config"
+            config.mkdir()
+            self.assertFalse(display_preferences_match(profile, locale="fr", theme="light"))
+            (config / "locale").write_text("fr", encoding="utf-8")
+            (config / "theme").write_text("", encoding="utf-8")
+            self.assertFalse(display_preferences_match(profile, locale="fr", theme="light"))
+            (config / "theme").write_text("light", encoding="utf-8")
+            self.assertTrue(display_preferences_match(profile, locale="fr", theme="light"))
+
+
+class AtspiTextRegression(unittest.TestCase):
+    def test_native_text_uses_explicit_text_interface_not_accessible_accessor(self):
+        driver = LinuxDriver.__new__(LinuxDriver)
+        node = Mock()
+        iface = Mock()
+        node.get_text_iface.return_value = iface
+        iface.get_text.side_effect = AssertionError("Accessible.get_text is an interface accessor")
+        with patch.object(driver, "required", return_value=node), patch.object(Atspi.Text, "get_text", return_value="native text") as read:
+            self.assertEqual(driver.value_for(42, {"id": "upload-rate"}), "native text")
+        read.assert_called_once_with(iface, 0, -1)
+        iface.get_text.assert_not_called()
 
 
 if __name__ == "__main__":

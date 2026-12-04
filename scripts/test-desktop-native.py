@@ -26,6 +26,7 @@ import traceback
 
 from native_acceptance_fixtures import create, digest, verify
 from native_ui_windows import WindowsDriver
+from native_acceptance_state import preferences_match, display_preferences_match
 import native_boundary_acceptance as boundaries
 
 
@@ -298,17 +299,18 @@ class Acceptance:
         wait_for("the native save-settings acknowledgement", lambda: self.find(app, "preferences.saved", "settings-save-status", scroll=True))
         self.ui(app, "select", match=self.match(app, "theme.label", "theme-select"), value="Light")
         self.ui(app, "select", match=self.match(app, "language.select", "language-select"), value="Français")
-        app.locale = "fr"
         expected = {
             "relay": "disabled", "retry_limit": 1, "download_limit_mb": 8,
             "max_receivers": 2, "session_lifetime_seconds": 900, "receive_cache_ttl_days": 1,
             "manifest_mode": True, "receive_cache_enabled": False, "max_upload_rate_mib_per_sec": 1,
             "auto_copy_ticket": True,
         }
-        path = app.profile / "config" / "preferences.json"
-        wait_for("all native preference changes to persist", lambda: path.exists() and all(json_file(path).get(key) == value for key, value in expected.items()))
-        if (app.profile / "config" / "locale").read_text() != "fr" or (app.profile / "config" / "theme").read_text() != "light":
-            raise AssertionError("The native language/theme changes did not persist")
+        wait_for("all native preference changes to persist", lambda: preferences_match(app.profile, expected))
+        wait_for("the actual French locale and light theme to persist",
+                 lambda: display_preferences_match(app.profile, locale="fr", theme="light"))
+        app.locale = "fr"
+        wait_for("the French native navigation after the language change",
+                 lambda: self.find(app, "preferences.title", "nav-settings", role="Button"))
         exit_evidence = self.quit(app)
         self.launch(app)
         self.navigate(app, "settings")
@@ -324,8 +326,14 @@ class Acceptance:
         self.auto_copy = True
         self.capture(app, "settings-persisted-fr-light")
         self.ui(app, "select", match=self.match(app, "language.select", "language-select"), value="English")
+        wait_for("the restored English locale to persist",
+                 lambda: display_preferences_match(app.profile, locale="en", theme="light"))
         app.locale = "en"
+        wait_for("the restored English native navigation",
+                 lambda: self.find(app, "preferences.title", "nav-settings", role="Button"))
         self.ui(app, "select", match=self.match(app, "theme.label", "theme-select"), value="Dark")
+        wait_for("the restored dark theme to persist",
+                 lambda: display_preferences_match(app.profile, locale="en", theme="dark"))
         self.navigate(app, "workspace")
         self.navigate(self.receiver, "settings")
         self.ui(self.receiver, "toggle", match=self.match(self.receiver, "preferences.relay", "set_relay"), value=False)

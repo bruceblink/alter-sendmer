@@ -322,7 +322,7 @@ class LinuxDriver:
         element = self.focused_edit(pid, identity) if retain_focus else self.required(pid, identity, False)
         text = element.get_text_iface()
         if text is not None:
-            return text.get_text(0, -1)
+            return Atspi.Text.get_text(text, 0, -1)
         if self.summary(element)["role"] != "Edit":
             raise RuntimeError("The native control has no readable Text interface")
         # NSH 0.7.2 supplies AccessKit Node.value without TextRuns, so its Linux
@@ -580,7 +580,7 @@ class LinuxDriver:
                     try:
                         if element.get_state_set().contains(Atspi.StateType.FOCUSED):
                             iface = element.get_text_iface()
-                            if iface is not None and iface.get_text(0, -1) == path:
+                            if iface is not None and Atspi.Text.get_text(iface, 0, -1) == path:
                                 confirmed = True
                                 break
                     except GLib.Error:

@@ -20,6 +20,7 @@ import sys
 import time
 
 from native_ui_windows import WindowsDriver
+from native_acceptance_state import preferences_match
 
 
 def wait_for(description, operation, timeout=10):
@@ -29,11 +30,6 @@ def wait_for(description, operation, timeout=10):
             return
         time.sleep(0.15)
     raise RuntimeError(f"Timed out waiting for {description}")
-
-
-def persisted(profile, expected):
-    path = profile / "config/preferences.json"
-    return path.exists() and all(json.loads(path.read_text(encoding="utf-8")).get(key) == value for key, value in expected.items())
 
 
 def capture_state(driver, app, output, report, locale, view, theme, width, height, *, asserted_state="idle", assertions=None):
@@ -125,14 +121,7 @@ def main() -> int:
                 driver.request({"pid": app.pid, "op": "toggle", "match": {"id": identifier, "name": catalog["preferences"][key]}, "value": checked})
             driver.request({"pid": app.pid, "op": "activate", "match": {"id": "save_preferences", "name": catalog["preferences"]["save"], "role": "Button"}})
             expected_preferences = {"auto_copy_ticket": True, "receive_cache_enabled": True, "relay": "disabled"}
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                path = profile / "config/preferences.json"
-                if path.exists() and all(json.loads(path.read_text(encoding="utf-8")).get(key) == value for key, value in expected_preferences.items()):
-                    break
-                time.sleep(0.15)
-            else:
-                raise RuntimeError("The real native settings did not persist the reference's three switch states")
+            wait_for("the reference's three persisted native settings", lambda: preferences_match(profile, expected_preferences))
             process_record["preferences_set_through_native_ui"] = expected_preferences
             for width, height in ((1024, 720), (760, 560), (1440, 1024)):
                 driver.request({"pid": app.pid, "op": "resize", "width": width, "height": height})
@@ -156,7 +145,7 @@ def main() -> int:
                     wait_for("the changed native setting", lambda: (driver.request({"pid": app.pid, "op": "find", "match": auto_copy, "scroll": True}) or {}).get("checked") is False)
                     driver.request({"pid": app.pid, "op": "activate", "match": save})
                     wait_for("the visible save acknowledgement", lambda: driver.request({"pid": app.pid, "op": "find", "match": saved, "scroll": True}))
-                    wait_for("the persisted changed settings", lambda: persisted(profile, {**expected_preferences, "auto_copy_ticket": False}))
+                    wait_for("the persisted changed settings", lambda: preferences_match(profile, {**expected_preferences, "auto_copy_ticket": False}))
                     if not driver.request({"pid": app.pid, "op": "find", "match": save, "scroll": False}):
                         raise RuntimeError("The save button and acknowledgement must both be visible")
                     capture_state(driver, app, output, report, args.locale, "settings-save-footer", theme, width, height,
@@ -164,7 +153,7 @@ def main() -> int:
                     # Restore the original reference values before the next static page.
                     driver.request({"pid": app.pid, "op": "toggle", "match": auto_copy, "value": True})
                     driver.request({"pid": app.pid, "op": "activate", "match": save})
-                    wait_for("restored reference preferences", lambda: persisted(profile, expected_preferences))
+                    wait_for("restored reference preferences", lambda: preferences_match(profile, expected_preferences))
                     wait_for("restored saved acknowledgement", lambda: driver.request({"pid": app.pid, "op": "find", "match": saved, "scroll": True}))
 
             # Error-state capture deliberately uses a harmless, invalid literal,
