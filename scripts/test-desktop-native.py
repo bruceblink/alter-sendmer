@@ -353,8 +353,7 @@ class Acceptance:
         self.navigate(app, "workspace")
         kind = "directory" if path.is_dir() else "file"
         identifier, key = ("choose_folder", "sender.browseFolder") if kind == "directory" else ("choose_send", "sender.browseFile")
-        if not self.find(app, key, identifier, scroll=True):
-            self.press(app, "workspace.chooseSource", "choose-source", role="Button")
+        self.reveal(app, key, identifier, "workspace.chooseSource", "choose-source")
         self.press(app, key, identifier, role="Button")
         evidence = self.ui(app, "dialog", kind=kind, path=str(path), accept=self.text(app, "transfer.folder" if kind == "directory" else "sender.browseFile"))
         wait_for("the selected source name", lambda: self.find(app, identifier="selected-name", name=path.name, scroll=True))

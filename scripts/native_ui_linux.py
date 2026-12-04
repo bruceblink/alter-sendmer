@@ -530,6 +530,42 @@ class LinuxDriver:
                 continue
         return None
 
+    def chooser_closed(self, pid: int, window: str, owner: int) -> bool:
+        # Action success is not modal dismissal. Require the original window
+        # to disappear and the intended main window to regain the foreground.
+        if run("xdotool", "getactivewindow", check=False) != self.window(pid):
+            return False
+        visible = run("xdotool", "search", "--onlyvisible", "--pid", str(owner), check=False)
+        return window not in visible.split()
+
+    def wait_chooser_closed(self, pid: int, window: str, owner: int, seconds: float) -> bool:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if self.chooser_closed(pid, window, owner):
+                return True
+            time.sleep(0.08)
+        return False
+
+    def click_chooser_button(self, pid: int, identity: tuple, button) -> None:
+        window, owner, title = identity
+        state = self.summary(button)
+        if not state["enabled"] or state["offscreen"]:
+            raise RuntimeError("The native chooser acceptance button is not enabled and visible")
+        component = button.get_component_iface()
+        if component is None:
+            raise RuntimeError("The native chooser acceptance button has no screen geometry")
+        bounds = Atspi.Component.get_extents(component, Atspi.CoordType.SCREEN)
+        geometry = client_geometry(window)
+        x, y = bounds.x + bounds.width // 2, bounds.y + bounds.height // 2
+        if (bounds.width <= 0 or bounds.height <= 0 or
+                not geometry["screen_x"] <= x < geometry["screen_x"] + geometry["width"] or
+                not geometry["screen_y"] <= y < geometry["screen_y"] + geometry["height"]):
+            raise RuntimeError("The native chooser acceptance button is outside the verified modal client")
+        current = self.active_dialog(pid)
+        if current is None or current[:3] != identity:
+            raise RuntimeError("Native chooser identity or foreground changed before click")
+        run("xdotool", "mousemove", str(x), str(y), "click", "1")
+
     def dialog(self, pid: int, request: dict) -> dict:
         deadline = time.monotonic() + 12
         observed = None
@@ -590,17 +626,19 @@ class LinuxDriver:
                 time.sleep(0.08)
             else:
                 raise RuntimeError("The foreground chooser did not read back the complete fixture path")
-            if request["kind"] == "directory":
-                run("xdotool", "key", "--clearmodifiers", "Return")
-                time.sleep(0.3)
-            # GTK may submit the directory directly when Return is pressed.
-            # The calling case still must verify the actual selected path or
-            # exported file; this only records that the chooser closed.
-            if request["kind"] == "directory" and run("xdotool", "getactivewindow", check=False) == self.window(pid):
-                visible = run("xdotool", "search", "--onlyvisible", "--pid", str(owner), check=False)
-                if window not in visible.split():
-                    accepted = True
-                    return {"title": title, "kind": request["kind"], "mechanism": "Linux foreground GTK chooser / AT-SPI path readback / Return and main-window activation", "chooser_pid": owner}
+            # The GTK location entry handles Return to commit a typed path.
+            # An accessibility button action can report true while leaving the
+            # modal open (observed in CI). Submit the verified live field first.
+            current_dialog()
+            run("xdotool", "key", "--clearmodifiers", "Return")
+            if self.wait_chooser_closed(pid, window, owner, 1.2):
+                accepted = True
+                return {"title": title, "kind": request["kind"], "mechanism": "Linux foreground GTK chooser / AT-SPI path readback / Return / verified modal dismissal", "chooser_pid": owner}
+            # For a directory, Return may navigate rather than select. Use
+            # the still-live chooser's real, visible acceptance button once.
+            # For a file, do not replay a potentially in-flight submission.
+            if request["kind"] != "directory":
+                raise RuntimeError("The native file chooser did not close after submitting the verified location")
             accept = None
             for name in (request.get("accept", ""), "Open", "Select", "Select Folder", "Choose", "Save"):
                 if name:
@@ -609,11 +647,11 @@ class LinuxDriver:
                         break
             if accept is None:
                 raise RuntimeError("The foreground native file chooser acceptance button is unavailable")
-            action = accept.get_action_iface()
-            if action is None or not action.do_action(0):
-                raise RuntimeError("The native file chooser did not accept its button action")
+            self.click_chooser_button(pid, (window, owner, title), accept)
+            if not self.wait_chooser_closed(pid, window, owner, 3):
+                raise RuntimeError("The native directory chooser did not close after the acceptance click")
             accepted = True
-            return {"title": title, "kind": request["kind"], "mechanism": "Linux foreground native chooser / AT-SPI path readback", "chooser_pid": owner}
+            return {"title": title, "kind": request["kind"], "mechanism": "Linux foreground GTK chooser / AT-SPI path readback / native button click / verified modal dismissal", "chooser_pid": owner}
         finally:
             # A failed chooser must not keep blocking unrelated test cases.
             # Cancel only the exact foreground chooser that we identified.

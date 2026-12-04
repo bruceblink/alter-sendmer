@@ -121,6 +121,16 @@ class RevealRegression(unittest.TestCase):
         self.module.Acceptance.reveal(harness, object(), "key", "id", "toggle", "toggle-id")
         harness.press.assert_not_called()
 
+    def test_source_chooser_uses_live_disclosure_before_scrolling(self):
+        harness = Mock()
+        path = Path("/fixture.txt")
+        harness.text.return_value = "Open"
+        harness.ui.return_value = {"chooser_pid": 77}
+        harness.find.return_value = {"name": path.name}
+        self.assertEqual(self.module.Acceptance.choose_source(harness, path), {"chooser_pid": 77})
+        harness.reveal.assert_called_once_with(harness.sender, "sender.browseFile", "choose_send", "workspace.chooseSource", "choose-source")
+        harness.press.assert_called_once_with(harness.sender, "sender.browseFile", "choose_send", role="Button")
+
     def test_visible_control_does_not_touch_disclosure(self):
         harness = Mock()
         harness.find.return_value = {"offscreen": False}
@@ -201,6 +211,42 @@ class AtspiTextRegression(unittest.TestCase):
             self.assertEqual(driver.value_for(42, {"id": "upload-rate"}), "native text")
         read.assert_called_once_with(iface, 0, -1)
         iface.get_text.assert_not_called()
+
+
+class ChooserRegression(unittest.TestCase):
+    def setUp(self):
+        self.driver = LinuxDriver.__new__(LinuxDriver)
+
+    def test_chooser_must_be_gone_and_main_foreground(self):
+        with patch.object(self.driver, "window", return_value="10"), patch("native_ui_linux.run") as run:
+            run.side_effect = ["20"]
+            self.assertFalse(self.driver.chooser_closed(42, "20", 77))
+            run.side_effect = ["10", "20\n30"]
+            self.assertFalse(self.driver.chooser_closed(42, "20", 77))
+            run.side_effect = ["10", "30"]
+            self.assertTrue(self.driver.chooser_closed(42, "20", 77))
+
+    def test_click_requires_current_modal_and_in_bounds_enabled_button(self):
+        from types import SimpleNamespace
+        button = Mock()
+        identity = ("20", 77, "Choose")
+        rectangle = SimpleNamespace(x=120, y=240, width=80, height=30)
+        geometry = {"screen_x": 100, "screen_y": 200, "width": 400, "height": 300}
+        with patch.object(self.driver, "summary", return_value={"enabled": True, "offscreen": False}), \
+             patch.object(Atspi.Component, "get_extents", return_value=rectangle), \
+             patch("native_ui_linux.client_geometry", return_value=geometry), \
+             patch.object(self.driver, "active_dialog", return_value=("21", 77, "Choose", None)), \
+             patch("native_ui_linux.run") as run:
+            with self.assertRaisesRegex(RuntimeError, "identity or foreground"):
+                self.driver.click_chooser_button(42, identity, button)
+            run.assert_not_called()
+            self.driver.active_dialog.return_value = (*identity, None)
+            self.driver.click_chooser_button(42, identity, button)
+            run.assert_called_once_with("xdotool", "mousemove", "160", "255", "click", "1")
+            rectangle.x = 600
+            with self.assertRaisesRegex(RuntimeError, "outside"):
+                self.driver.click_chooser_button(42, identity, button)
+            self.assertEqual(run.call_count, 1)
 
 
 if __name__ == "__main__":

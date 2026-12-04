@@ -329,3 +329,51 @@ timed out waiting for the actual file; subsequent update and graceful
 shutdown operations also failed. These are open findings, not accepted
 or resolved by the locale lookup change. The current-head code and
 security review and full native and visual gates remain required.
+
+
+### PR #6 modal-dismissal follow-up, 2026-12-04
+
+[Run 47263383294](https://github.com/bruceblink/alter-sendmer/actions/runs/47263383294)
+checked out merge revision `a26680ed94059e3e564c98af76870e4c6bc57083`.
+The Linux, Windows and macOS evidence ZIP SHA-256 digests were verified
+against GitHub's artifact metadata. All 22 Linux and 10 available Windows
+comparison pairs have independently verified original PNG hashes and
+unscaled dimensions. Linux invalid-ticket light/dark differences cover
+31.65%/16.76% of pixels above 16 in any RGB channel. These are descriptive
+metrics requiring focused visual review, not acceptance thresholds.
+
+Both native settings/restart cases now pass. Linux has 2/12 functional
+cases passed, 4 failed, 6 blocked; Windows has 4/12 passed, 2 failed, 6
+blocked. On Linux the file-dialog driver returned success before the
+selected source appeared; main-window activation then timed out.
+Diagnostic export also returned from the chooser but no report appeared.
+The driver previously treated AT-SPI Action.do_action returning true as
+acceptance. The new driver submits the verified location entry using
+Return, checks actual modal disappearance and target main-window
+foreground, and only for a still-open directory chooser uses one native
+button click after checking live identity, enabled/visible state and
+button geometry inside the modal. It cannot report acceptance while the
+original chooser remains visible. Calling workflows still verify the
+actual selected source, output path and exported diagnostic contents.
+Source disclosure now uses the existing selected-state-aware reveal
+path rather than scrolling for a collapsed control.
+
+Local deterministic driver tests passed 19/19; Python compilation and
+git diff --check passed. Two bounded private-X11 targeted attempts used
+the previously verified executable (application source unchanged):
+the first exposed the collapsed source scroll deadline; after correcting
+the disclosure path, the second reached the real file chooser request,
+but this environment's GTK portal crashed because its glycin SVG loader
+could not start its bwrap sandbox. Neither attempt verifies successful
+modal dismissal or a native transfer. Both attempts exited the two
+owned application processes normally, without forced cleanup. The new
+candidate requires real Linux CI confirmation of the chooser changes;
+no sandbox protection was disabled.
+
+Windows now passes settings persistence, but directory selection failed
+on clipboard UnicodeText restoration during file transfer; diagnostic
+export could not find the picker acceptance button. Windows stable
+capture remains 10/22. These are separate open findings. macOS startup
+evidence is not complete native functionality or client-area comparison.
+The 22-per-platform comparison gate, real transfer and recovery
+assertions, request deadlines and production protocol remain unchanged.
