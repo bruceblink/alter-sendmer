@@ -120,10 +120,18 @@ class Acceptance:
         return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, timeout=5, check=True).stdout.strip()
 
     def text(self, app: Instance, key: str) -> str:
-        value = self.catalogs[app.locale]
-        for part in key.split("."):
-            value = value[part]
-        return value
+        # Match the generated Rust catalog (build.rs): translated string
+        # leaves override English; missing translated leaves use English.
+        for locale in dict.fromkeys((app.locale, "en")):
+            value = self.catalogs[locale]
+            for part in key.split("."):
+                if not isinstance(value, dict) or part not in value:
+                    value = None
+                    break
+                value = value[part]
+            if isinstance(value, str):
+                return value
+        raise KeyError(f"Unknown native locale key: {key}")
 
     def match(self, app: Instance, key: str = "", identifier: str = "", **extra) -> dict:
         return {"name": self.text(app, key) if key else "", "id": identifier, **extra}

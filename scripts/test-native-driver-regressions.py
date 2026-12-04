@@ -79,6 +79,21 @@ class RevealRegression(unittest.TestCase):
         sys.modules[spec.name] = cls.module
         spec.loader.exec_module(cls.module)
 
+    def test_native_catalog_matches_rust_english_fallback(self):
+        import json
+        from types import SimpleNamespace
+        root = Path(__file__).resolve().parent.parent / "locales"
+        harness = SimpleNamespace(catalogs={
+            code: json.loads((root / code / "common.json").read_text(encoding="utf-8"))
+            for code in ("fr", "en")
+        })
+        app = SimpleNamespace(locale="fr")
+        lookup = lambda key: self.module.Acceptance.text(harness, app, key)
+        self.assertEqual(lookup("preferences.manifest"), harness.catalogs["en"]["preferences"]["manifest"])
+        self.assertEqual(lookup("preferences.chunk"), harness.catalogs["fr"]["preferences"]["chunk"])
+        with self.assertRaises(KeyError):
+            lookup("preferences.nonexistent_test_key")
+
     def test_collapsed_panel_expands_before_scrolling_for_target(self):
         app = object()
         harness = Mock()

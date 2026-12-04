@@ -307,3 +307,25 @@ waits for real locale/theme persistence and localized navigation, and fixes
 both native Text call sites. Python compilation and git diff --check passed.
 No application code, protocol, recovery semantics, screenshot requirements,
 or request deadlines were relaxed. This is not a complete UI acceptance.
+
+
+### PR #6 current-head evidence and locale lookup, 2026-12-04
+
+Run [47247066043](https://github.com/bruceblink/alter-sendmer/actions/runs/47247066043)
+checked out merge revision \`0a0b98af0250147de5c7938c001fce6014f41665\`.
+The SHA-256-verified Linux, Windows and macOS archives were retained.
+Linux produced all 22 native captures and comparisons, but the visual
+report still requires review. The restarted Linux profile had all ten
+expected settings values; the functional test then raised KeyError for
+the French catalog's absent preferences.manifest key. Rust build.rs
+already supplies missing string leaves from English. The acceptance
+lookup now applies the same per-key fallback and rejects unknown keys.
+The regression exercises the actual French and English catalogs.
+No production locale content or UI state is changed.
+
+Windows persisted download_limit_mb=32 instead of 8 and captured 10/22
+states before its stable-frame check failed. Linux diagnostic export
+timed out waiting for the actual file; subsequent update and graceful
+shutdown operations also failed. These are open findings, not accepted
+or resolved by the locale lookup change. The current-head code and
+security review and full native and visual gates remain required.
