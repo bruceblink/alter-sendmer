@@ -196,7 +196,7 @@ application state, and production behavior differences are recorded explicitly.
 
 CI also runs `scripts/capture-visual-evidence.py <native-evidence-directory>` on Windows and Linux.
 It captures the unchanged prototype on the same runner, verifies the reference source hashes and
-18 page/theme/size combinations, and pairs them with the clean checkout's native images. Browser
+18 static page/theme/size combinations and four functional comparisons (760 × 560 saved settings footer and 1024 × 720 short-ticket rejection, each in both themes), and pairs them with the clean checkout's native images. Browser
 dependencies use an isolated temporary runtime outside the uploaded evidence. A
 `captured_and_compared` result means all image pairs exist; visual acceptance still requires review.
 

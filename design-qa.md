@@ -13,7 +13,7 @@ tests, native interaction tests, and visual acceptance have separate outcomes.
 - Reference renderer: Playwright 1.62.0 / Chromium 151.0.7922.34 on Linux, device scale factor 1.
 - Locale: Simplified Chinese. Themes: dark and light. Pages: workspace, activity, settings.
 - Client sizes: 1024 × 720, 760 × 560, and 1440 × 1024. The first two are required desktop sizes.
-- Reference inventory: 18 screenshots, with viewport, DOM bounds, style values, SHA-256 hashes,
+- Reference inventory: 18 static screenshots and four functional states, with viewport, DOM bounds, style values, SHA-256 hashes,
   browser version, and page-error checks in `reference-index.json`.
 - Native screenshots must come from the real NSH/GPUI application. They use measured client
   pixels, matching locale/theme/page, and a settled frame. No image may be resized to fit.
@@ -193,3 +193,89 @@ Use `scripts/capture-prototype-reference.py`, `scripts/capture-native-pages.py`,
 The final candidate revision, native capture inventories, paired-image hashes, focused findings,
 and platform limitations will be added after actual execution. An absent screenshot, a failed
 capture, or a remaining actionable P0/P1/P2 discrepancy prevents a visual pass.
+
+
+### 2026-12-04 native acceptance driver follow-up
+
+Baseline is main commit `4726c0590280473f1e8fd963182994938a256f4f`.
+PR #4 was merged as a development checkpoint, not as complete acceptance.
+Its final-head code review completed on December 3 with no new findings,
+and all three earlier review threads were resolved.
+
+[CI run 46998614738](https://github.com/bruceblink/alter-sendmer/actions/runs/46998614738)
+recorded the initial upload-rate edit failures on Windows and Linux.
+Both failure-time accessibility trees show the upload-rate input focused
+when freshly inspected. The Linux stack specifically reports an unknown
+AT-SPI object after focus acquisition. The new driver therefore re-resolves
+live input identity and focus, does not replay an input mutation, and still
+requires complete accepted-text readback. The Linux chooser is restricted
+to the foreground target-process or GTK portal dialog, with verified path
+readback. Its actual operation remains to be tested.
+
+Two independent Linux desktop runs used the SHA-256 verified executable
+artifact from run 46998614738 (executable SHA-256
+`548a70191def40ab84ecee6a308f1d7b374f2836d4f61691b6ff826432b46982`).
+Both passed native startup/client-size and graceful shutdown, and both
+processes exited with code 0 without forced cleanup. Each run had 2/12
+passed, 3 failed, and 7 blocked. The first attempt exposed the request
+deadline while scrolling for a collapsed control. The second advanced
+through several actual settings selections, then failed when AT-SPI did
+not expose an offscreen cache-retention control. The final patch uses the
+live disclosure button's selected state rather than absence from an
+accessibility tree; providers lacking selected-state support retain the
+existing visible/scroll lookup. Neither attempt establishes a successful
+transfer or settings-persistence workflow.
+
+The final driver has nine deterministic Python regression tests passing
+locally, plus successful Python compilation and git diff --check.
+The new Linux CI regression step supplements rather than replaces the
+existing native workflows. Windows runtime behavior, the final Linux
+native workflows, macOS full workflows, and exact visual acceptance remain
+unverified until evidence from the corresponding candidate is available.
+No prototype, application Rust source, sendmer dependency, protocol,
+recovery behavior, native workflow deadline, or screenshot gate is changed
+by this driver-only patch.
+
+
+### Functional visual acceptance extension
+
+The last PR #4 artifact (run 46998614738, merge checkout
+`8235a1faa45e81db6dd0cccd14675a89f19b3551`, tree equal to main
+`4726c0590280473f1e8fd963182994938a256f4f`) contains 36 unscaled pairs:
+18 Windows and 18 Linux. All 72 original image hashes and dimensions were
+verified. Overview review found broad primary-page alignment but does not
+establish pixel-perfect fidelity. Windows pixels with an RGB channel difference
+greater than 16 range from 1.62% to 6.00%; Linux from 1.75% to 6.50%.
+These figures include real content, text, and theme differences; they are not
+a pass threshold.
+
+The candidate extends the comparison matrix to 22 required pairs **per platform**.
+It preserves all 18 idle captures and adds these actual interactions in both themes:
+
+- 760 × 560: change automatic copy to off, scroll to the save footer, save,
+  confirm the acknowledgement and native persisted preference, then capture.
+  Restore the original preference after the capture. The prototype toast and
+  native footer acknowledgement are intentional differences subject to review.
+- 1024 × 720: submit the same harmless short ticket `bad`; confirm the original
+  prototype's field error and the real native application's invalid-ticket
+  error. The differing error presentation must be reviewed, not masked.
+
+Native workflow reports additionally require screenshot checkpoints for the
+missing-source error, file/directory completion, active progress, cancellation,
+retry completion, history confirmation and cleared history, alongside the
+existing settings, conflict, reset, boundary, diagnostics and update captures.
+Each case records its required and actual filenames. Blocked or failed cases
+cannot satisfy visual coverage. Live progress captures require observations
+before and after capture. Transfer fixtures are disposable, and no sample
+history or transfer state is injected to match a prototype image.
+
+The prototype has no exact counterparts for production stop/retry, terminal
+conflicts, byte limits, persisted history, diagnostics, or signed update results.
+Those screenshots require a native functional review, not a pixel-equality
+claim against a different language or state. Pause/resume in the prototype is
+not implemented by sendmer; do not fake it. Full macOS functional comparison,
+IME, installation and high-DPI acceptance remain outstanding.
+
+The extended gate has not yet established a visual pass. Each new comparison
+must be produced by the same candidate and runner, verified by hashes and
+dimensions, and reviewed for clipping, spacing, typography, color and feedback.

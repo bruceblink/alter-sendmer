@@ -59,6 +59,22 @@ class Instance:
     launches: int = 0
 
 
+REQUIRED_SCREENSHOTS = {
+    "native-startup-and-client-sizes": ("workspace-1024x720", "workspace-760x560"),
+    "settings-and-restart-persistence": ("settings-persisted-fr-light",),
+    "file-send-receive-and-error-recovery": ("missing-source-error", "file-received-complete"),
+    "tm1-directory-and-ticket-file-import": ("directory-received-complete",),
+    "real-progress-cancel-and-retry": ("real-active-progress", "transfer-cancelled", "retry-received-complete"),
+    "target-conflict-and-terminal-edit": ("target-conflict-preserved", "conflict-recovered-completed", "edited-terminal-ticket-reset", "new-connection-zero-progress"),
+    "new-transfer-reset": ("new-transfer-reset-sender", "new-transfer-reset-receiver"),
+    "unicode-ticket-byte-boundaries": ("unicode-ticket-byte-limit",),
+    "history-restart-and-confirmed-clear": ("history-after-restart", "history-clear-confirmation", "history-cleared"),
+    "diagnostics-and-native-export": ("diagnostics-exported",),
+    "actual-update-check-and-recovery": ("update-check-result",),
+    "native-graceful-shutdown": (),
+}
+
+
 class Acceptance:
     def __init__(self, args):
         self.repo = Path(__file__).resolve().parent.parent
@@ -123,9 +139,28 @@ class Acceptance:
         self.ui(app, "activate", match=self.match(app, key, identifier, **extra))
 
     def reveal(self, app: Instance, key: str, identifier: str, toggle_key: str, toggle_id: str) -> None:
-        if not self.find(app, key, identifier, scroll=True):
+        # AT-SPI can omit offscreen children altogether. The NSH disclosure
+        # button publishes its selected state; query that state before toggling.
+        # On UIA the selected property may be unavailable, so retain the
+        # previously exercised visible/scroll lookup on that platform.
+        if self.find(app, key, identifier, scroll=False):
+            return
+        toggle = self.find(app, toggle_key, toggle_id, scroll=True, role="Button")
+        if not toggle:
+            raise AssertionError(f"The {toggle_id} native disclosure is not reachable")
+        selected = toggle.get("selected")
+        if selected is None:
+            if self.find(app, key, identifier, scroll=True):
+                return
             self.press(app, toggle_key, toggle_id, role="Button")
-            wait_for(f"the expanded {identifier} native control", lambda: self.find(app, key, identifier, scroll=True))
+        elif selected is False:
+            self.press(app, toggle_key, toggle_id, role="Button")
+            wait_for(
+                f"the expanded {toggle_id} native disclosure",
+                lambda: (self.find(app, toggle_key, toggle_id, scroll=False, role="Button") or {}).get("selected") is True,
+            )
+        if not self.find(app, key, identifier, scroll=True):
+            raise AssertionError(f"The expanded {identifier} native control is not reachable")
 
     def value(self, app: Instance, key: str, identifier: str) -> str:
         return self.ui(app, "value", match=self.match(app, key, identifier, role="Edit"))
@@ -176,6 +211,8 @@ class Acceptance:
     def case(self, name: str, operation, dependencies=()) -> None:
         case = {"name": name, "started_at_utc": now(), "status": "running"}
         self.report["cases"].append(case)
+        case["required_screenshots"] = [f"{item}.png" for item in REQUIRED_SCREENSHOTS[name]]
+        screenshot_start = len(self.report["screenshots"])
         statuses = {item["name"]: item["status"] for item in self.report["cases"]}
         unmet = [item for item in dependencies if statuses.get(item) != "passed"]
         if unmet:
@@ -185,6 +222,10 @@ class Acceptance:
             self.write_json("native-functional-report.json", self.report)
             try:
                 case["evidence"] = operation()
+                captured = {item["file"] for item in self.report["screenshots"][screenshot_start:]}
+                missing = set(case["required_screenshots"]) - captured
+                if missing:
+                    raise AssertionError(f"Required native visual checkpoints are absent: {sorted(missing)}")
                 case["status"] = "passed"
             except Exception as error:
                 case["status"] = "failed"
@@ -202,6 +243,7 @@ class Acceptance:
                             self.capture(app, f"{name}-{app.name}-failure")
                         except Exception as capture_error:
                             case.setdefault("failure_capture_errors", []).append(self.redact(str(capture_error)))
+        case["screenshots"] = [item["file"] for item in self.report["screenshots"][screenshot_start:]]
         case["finished_at_utc"] = now()
         self.write_json("native-functional-report.json", self.report)
         print(json.dumps({"case": name, "status": case["status"], "error": case.get("error")}), flush=True)
@@ -362,6 +404,7 @@ class Acceptance:
         try:
             self.press(self.sender, "sender.startSharing", "send-primary", role="Button")
             wait_for("the actual missing-source error", lambda: self.find(self.sender, "errors.sharingFailed", scroll=True), timeout=40)
+            self.capture(self.sender, "missing-source-error")
         finally:
             hidden.rename(source)
         # sendmer classifies a missing source as non-retryable InvalidInput.
@@ -376,6 +419,7 @@ class Acceptance:
         self.press(self.receiver, "receiver.startReceiving", "receive-primary", role="Button")
         result = self.complete(source, output)
         self.stop_sender()
+        self.capture(self.receiver, "file-received-complete")
         return {"source_picker": picker, "missing_source_recovery": "Reselect after non-retryable InvalidInput failure", "automatic_ticket_copy_checked": True, "ticket_saved_sha256": digest(ticket_path), **result}
 
     def folder_roundtrip(self) -> dict:
@@ -398,6 +442,7 @@ class Acceptance:
         self.press(self.receiver, "receiver.startReceiving", "receive-primary", role="Button")
         result = self.complete(source, output, timestamps=True)
         self.stop_sender()
+        self.capture(self.receiver, "directory-received-complete")
         return {"source_picker": picker, "import_picker": imported, "automatic_copy_disabled_preserved_clipboard": True, "manual_copy_checked": True, **result}
 
     def cancel_retry(self) -> dict:
@@ -416,15 +461,20 @@ class Acceptance:
             return progress["name"] if value and 0 < int(value.group(1)) < 100 else None
 
         observed = wait_for("nonzero native receiver progress before cancellation", active_progress, timeout=45)
+        self.capture(self.receiver, "real-active-progress")
+        if active_progress() is None:
+            raise AssertionError("Transfer finished or stopped before the active progress screenshot could be confirmed")
         self.press(self.receiver, "receiver.stopReceiving", "stop-active-transfer", role="Button")
         wait_for("native cancelled result and completed cleanup", lambda: (self.find(self.receiver, "transfer.tryAgain", "receive-primary", scroll=True) or {}).get("enabled"), timeout=20)
         if (output / source.name).exists():
             raise AssertionError("A cancelled transfer exposed a completed export")
         if not self.find(self.receiver, identifier="completion-status", contains=self.text(self.receiver, "transfer.stopped"), scroll=True):
             raise AssertionError("Native cancellation did not show its stopped result")
+        self.capture(self.receiver, "transfer-cancelled")
         self.press(self.receiver, "transfer.tryAgain", "receive-primary", role="Button")
         result = self.complete(source, output)
         self.stop_sender()
+        self.capture(self.receiver, "retry-received-complete")
         return {"observed_progress_before_stop": observed, "retry_action": "Native Try again", **result}
 
     def history(self) -> dict:
@@ -443,6 +493,8 @@ class Acceptance:
             raise AssertionError("The restarted history UI did not restore the received item")
         self.capture(app, "history-after-restart")
         self.press(app, "history.clear", "clear-history-confirm", role="Button")
+        wait_for("the visible history clear confirmation", lambda: self.find(app, "workspace.keepHistory", "keep-history", scroll=True, role="Button"))
+        self.capture(app, "history-clear-confirmation")
         self.press(app, "workspace.keepHistory", "keep-history", role="Button")
         if json_file(path) != entries:
             raise AssertionError("Cancelling the clear-history confirmation deleted persisted history")
@@ -451,6 +503,7 @@ class Acceptance:
         wait_for("the empty persisted history", lambda: json_file(path) == [])
         if not self.find(app, "history.empty", scroll=True):
             raise AssertionError("The native history page did not show its empty state")
+        self.capture(app, "history-cleared")
         return {"persisted_entries_before_clear": entries, "confirmation_cancel_preserved_history": True, "confirmed_clear": True}
 
     def diagnostics(self) -> dict:

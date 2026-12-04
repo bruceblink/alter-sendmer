@@ -22,6 +22,44 @@ import time
 from native_ui_windows import WindowsDriver
 
 
+def wait_for(description, operation, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if operation():
+            return
+        time.sleep(0.15)
+    raise RuntimeError(f"Timed out waiting for {description}")
+
+
+def persisted(profile, expected):
+    path = profile / "config/preferences.json"
+    return path.exists() and all(json.loads(path.read_text(encoding="utf-8")).get(key) == value for key, value in expected.items())
+
+
+def capture_state(driver, app, output, report, locale, view, theme, width, height, *, asserted_state="idle", assertions=None):
+    target = output / f"native-{view}-{theme}-{width}x{height}.png"
+    previous, stable = None, 0
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        metadata = driver.request({"pid": app.pid, "op": "capture", "path": str(target)})
+        signature = hashlib.sha256(target.read_bytes()).hexdigest()
+        stable = stable + 1 if previous == signature else 0
+        previous = signature
+        if stable >= 2:
+            break
+        time.sleep(0.15)
+    if stable < 2:
+        raise RuntimeError("The native page did not present three stable frames before capture")
+    if (metadata["client"]["width"], metadata["client"]["height"]) != (width, height):
+        raise RuntimeError("The measured native client area differs from the requested comparison size")
+    report["captures"].append({
+        "file": target.name, "view": view, "theme": theme, "locale": locale,
+        "asserted_state": asserted_state, "assertions": assertions or {},
+        "captured_at_utc": datetime.now(timezone.utc).isoformat(),
+        "sha256": signature, "stable_samples": stable + 1, **metadata,
+    })
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
@@ -38,7 +76,7 @@ def main() -> int:
         "status": "failed", "kind": "real-native-desktop", "source_commit": revision,
         "source_changes": subprocess.check_output(["git", "-C", str(repo), "status", "--porcelain"], text=True, timeout=5).splitlines(),
         "platform": platform.platform(), "locale": args.locale,
-        "state": "Fresh isolated profile, idle workspace, empty real history; no synthetic transfer state",
+        "state": "Fresh isolated profile, actual settings save and invalid-ticket rejection; no synthetic transfer state",
         "started_at_utc": datetime.now(timezone.utc).isoformat(), "captures": [], "processes": [],
     }
     with binary.open("rb") as stream:
@@ -107,26 +145,47 @@ def main() -> int:
                     # Ask the main scroll area to return to its first visible heading.
                     # No form input has focus and no application state is changed.
                     driver.request({"pid": app.pid, "op": "scroll_top"})
-                    target = output / f"native-{view}-{theme}-{width}x{height}.png"
-                    previous, stable = None, 0
-                    deadline = time.monotonic() + 15
-                    while time.monotonic() < deadline:
-                        metadata = driver.request({"pid": app.pid, "op": "capture", "path": str(target)})
-                        signature = hashlib.sha256(target.read_bytes()).hexdigest()
-                        stable = stable + 1 if previous == signature else 0
-                        previous = signature
-                        if stable >= 2:
-                            break
-                        time.sleep(0.15)
-                    if stable < 2:
-                        raise RuntimeError("The native page did not present three stable frames before capture")
-                    if (metadata["client"]["width"], metadata["client"]["height"]) != (width, height):
-                        raise RuntimeError("The measured native client area differs from the requested comparison size")
-                    report["captures"].append({
-                        "file": target.name, "view": view, "theme": theme, "locale": args.locale,
-                        "captured_at_utc": datetime.now(timezone.utc).isoformat(),
-                        "sha256": signature, "stable_samples": stable + 1, **metadata,
-                    })
+                    capture_state(driver, app, output, report, args.locale, view, theme, width, height)
+                if (width, height) == (760, 560):
+                    # A real switch change invalidates the prior saved acknowledgement.
+                    # Reach the footer by native scrolling; never render a synthetic state.
+                    auto_copy = {"id": "set_auto_copy", "name": catalog["preferences"]["autoCopy"], "control": "toggle"}
+                    save = {"id": "save_preferences", "name": catalog["preferences"]["save"], "role": "Button"}
+                    saved = {"id": "settings-save-status", "name": catalog["preferences"]["saved"]}
+                    driver.request({"pid": app.pid, "op": "toggle", "match": auto_copy, "value": False})
+                    wait_for("the changed native setting", lambda: (driver.request({"pid": app.pid, "op": "find", "match": auto_copy, "scroll": True}) or {}).get("checked") is False)
+                    driver.request({"pid": app.pid, "op": "activate", "match": save})
+                    wait_for("the visible save acknowledgement", lambda: driver.request({"pid": app.pid, "op": "find", "match": saved, "scroll": True}))
+                    wait_for("the persisted changed settings", lambda: persisted(profile, {**expected_preferences, "auto_copy_ticket": False}))
+                    if not driver.request({"pid": app.pid, "op": "find", "match": save, "scroll": False}):
+                        raise RuntimeError("The save button and acknowledgement must both be visible")
+                    capture_state(driver, app, output, report, args.locale, "settings-save-footer", theme, width, height,
+                                  asserted_state="settings_saved_after_change", assertions={"auto_copy_ticket": False, "persisted": True, "save_footer_visible": True})
+                    # Restore the original reference values before the next static page.
+                    driver.request({"pid": app.pid, "op": "toggle", "match": auto_copy, "value": True})
+                    driver.request({"pid": app.pid, "op": "activate", "match": save})
+                    wait_for("restored reference preferences", lambda: persisted(profile, expected_preferences))
+                    wait_for("restored saved acknowledgement", lambda: driver.request({"pid": app.pid, "op": "find", "match": saved, "scroll": True}))
+
+            # Error-state capture deliberately uses a harmless, invalid literal,
+            # not a live transfer ticket. Execute after all idle captures.
+            driver.request({"pid": app.pid, "op": "resize", "width": 1024, "height": 720})
+            driver.request({"pid": app.pid, "op": "activate", "match": {"id": "nav-workspace", "name": catalog["workspace"]["title"], "role": "Button"}})
+            driver.request({"pid": app.pid, "op": "scroll_top"})
+            invalid = "bad"
+            ticket = {"id": "receive-ticket", "name": catalog["receiver"]["ticketLabel"], "role": "Edit"}
+            receive = {"id": "receive-primary", "name": catalog["receiver"]["startReceiving"], "role": "Button"}
+            if driver.request({"pid": app.pid, "op": "find", "match": {"id": "workspace-error"}, "scroll": False}):
+                raise RuntimeError("The invalid-ticket scenario must start without an old error")
+            edit = driver.request({"pid": app.pid, "op": "set_text", "match": ticket, "value": invalid})
+            if not edit.get("accepted") or driver.request({"pid": app.pid, "op": "value", "match": ticket}) != invalid:
+                raise RuntimeError("The native ticket edit was not confirmed")
+            wait_for("the enabled receive action", lambda: (driver.request({"pid": app.pid, "op": "find", "match": receive, "scroll": True}) or {}).get("enabled"))
+            driver.request({"pid": app.pid, "op": "activate", "match": receive})
+            error = {"id": "workspace-error", "contains": catalog["receiver"]["invalidTicket"]}
+            wait_for("the native invalid-ticket error", lambda: driver.request({"pid": app.pid, "op": "find", "match": error, "scroll": True}))
+            capture_state(driver, app, output, report, args.locale, "workspace-invalid-ticket", theme, 1024, 720,
+                          asserted_state="short_ticket_rejected", assertions={"input": invalid, "native_value_confirmed": True, "error": catalog["receiver"]["invalidTicket"]})
             driver.request({"pid": app.pid, "op": "close"})
             process_record["exit_code"] = app.wait(timeout=12)
             process_record["forced"] = False

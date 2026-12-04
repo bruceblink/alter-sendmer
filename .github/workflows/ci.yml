@@ -67,6 +67,9 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2.9.3
+      - name: Native acceptance driver regressions
+        if: runner.os == 'Linux'
+        run: /usr/bin/python3 scripts/test-native-driver-regressions.py -v
       - name: Rust source size
         run: python3 scripts/check-rust-size.py
       - name: Format
