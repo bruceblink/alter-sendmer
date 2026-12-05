@@ -216,11 +216,12 @@ impl AlterSendmeApp {
                 self.recovery.total_bytes = self.recovery.total_bytes.max(self.completed_size);
                 self.recovery.complete();
                 let path = Some(result.file_path.clone());
+                // 完成历史显示已导出的文件大小。传输进度还可能计入协议数据。
                 self.record_history(
                     "receiver",
                     path.as_ref(),
                     "completed",
-                    Some(self.receive_progress.total.max(self.completed_size)),
+                    Some(self.completed_size),
                 );
                 self.transfer_started_at = None;
                 self.status = self.status_text("download_completed", "Download completed");
