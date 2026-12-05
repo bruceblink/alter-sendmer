@@ -71,7 +71,9 @@ pub fn AlterSendmerShell() -> impl IntoElement {
     });
     post("request_state", None);
     view()
+        // 工作区通过独立的无障碍分组提供边界，内部控件仍可单独访问。
         .test_id("app-shell")
+        .role(AccessibilityRole::Group)
         .flex_1()
         .min_h(px(0.0))
         .bg(BACKGROUND)

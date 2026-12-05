@@ -5,8 +5,8 @@ use crate::locale::Locale;
 use crate::nsh_bridge::{NshHistorySnapshot, NshSnapshot, NshTransferSnapshot};
 use crate::nsh_ui::AlterSendmerShell;
 use nsh_core::{
-    ApproxTextEngine, Bounds, EventKind, EventPayload, MountBatch, MountItem, NodeId, Points,
-    ROOT_ID, Size, element::Root,
+    AccessibilityRole, ApproxTextEngine, Bounds, EventKind, EventPayload, MountBatch, MountItem,
+    NodeId, Points, ROOT_ID, Size, element::Root,
 };
 use nsh_engine::{Engine, EngineConfig, HostChannel, MountSink};
 use serde_json::Value;
@@ -23,6 +23,7 @@ struct MountedNode {
     parent: Option<NodeId>,
     test_id: Option<String>,
     label: Option<String>,
+    role: AccessibilityRole,
     text: String,
     value: String,
     editable: Option<bool>,
@@ -130,6 +131,7 @@ impl Workspace {
                 let node = self.nodes.entry(id).or_default();
                 node.test_id = props.test_id.as_deref().map(str::to_owned);
                 node.label = props.accessibility.label.as_deref().map(str::to_owned);
+                node.role = props.accessibility.role;
                 node.disabled = props.accessibility.state.disabled;
             }
             MountItem::AccessibilityLabel { id, label } => {
@@ -500,4 +502,17 @@ fn desktop_navigation_rows_grow_to_fit_long_labels() {
     assert!(workspace.size.height.0 >= 48.0);
     assert_eq!(history.size.height.0, 44.0);
     assert!(history.origin.y.0 >= workspace.origin.y.0 + workspace.size.height.0);
+}
+
+#[test]
+fn workspace_exposes_its_client_bounds_as_an_accessibility_group() {
+    let ui = Workspace::new(1024.0, 720.0);
+    let shell = ui.node("app-shell");
+    // 原生验收按这个分组定位客户区。测试组件报告给原生后端的角色和尺寸。
+    assert_eq!(shell.role, AccessibilityRole::Group);
+    assert_eq!(
+        shell.frame.unwrap().size,
+        Size::new(Points(1024.0), Points(720.0))
+    );
+    assert_eq!(ui.node("nav-workspace").role, AccessibilityRole::Button);
 }
