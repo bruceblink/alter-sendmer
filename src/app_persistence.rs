@@ -263,7 +263,10 @@ pub(crate) fn parse_upload_rate_input(input: &str) -> Result<Option<u64>, ()> {
 }
 
 pub(crate) fn persist_preferences(preferences: &Preferences) {
-    let _ = try_persist_preferences(preferences);
+    // 自动保存失败时保留当前界面值，用户仍可通过保存按钮重试。
+    if let Err(error) = try_persist_preferences(preferences) {
+        tracing::warn!(error_kind = ?error.kind(), "failed to autosave preferences");
+    }
 }
 
 /// The explicit Save action must report a failed write instead of claiming success.
@@ -274,10 +277,18 @@ pub(crate) fn try_persist_preferences(preferences: &Preferences) -> io::Result<(
 fn write_preferences(path: &Path, preferences: &Preferences) -> io::Result<()> {
     let contents = serde_json::to_vec_pretty(preferences)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, contents)
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(directory)?;
+
+    // 在同一目录写完 JSON 再替换目标文件，避免重启或并行读取看到半份设置。
+    // 写入或替换失败时，临时文件由 tempfile 清理，已有设置仍可读取。
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+    temporary.write_all(&contents)?;
+    temporary.persist(path).map_err(|failure| failure.error)?;
+    Ok(())
 }
 
 pub(crate) fn load_theme() -> Theme {
@@ -402,12 +413,25 @@ mod tests {
     }
 
     #[test]
-    fn explicitly_saved_auto_copy_preference_survives_a_reload() {
+    fn saving_preferences_replaces_the_snapshot_without_rewriting_the_previous_file() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("config").join("preferences.json");
+        let config = directory.path().join("config");
+        let path = config.join("preferences.json");
+        let previous = config.join("previous.json");
         let mut preferences = default_preferences();
+        write_preferences(&path, &preferences).unwrap();
+        // 硬链接保留旧文件，用来区分替换与原地覆写，也避免 Windows 文件共享模式影响断言。
+        fs::hard_link(&path, &previous).unwrap();
+
         preferences.auto_copy_ticket = true;
         write_preferences(&path, &preferences).unwrap();
+
+        let previous_contents = fs::read_to_string(&previous).unwrap();
+        assert!(
+            !parse_preferences(&previous_contents)
+                .unwrap()
+                .auto_copy_ticket
+        );
         let loaded = parse_preferences(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(loaded.auto_copy_ticket);
         assert_eq!(
@@ -432,7 +456,11 @@ mod tests {
             fs::read_to_string(&blocked_parent).unwrap(),
             "existing unrelated file"
         );
-        assert!(write_preferences(directory.path(), &default_preferences()).is_err());
-        assert!(directory.path().is_dir());
+        let blocked_destination = directory.path().join("preferences.json");
+        fs::create_dir(&blocked_destination).unwrap();
+        // 文件替换失败后，原目录仍在，父目录中没有待清理的临时文件。
+        assert!(write_preferences(&blocked_destination, &default_preferences()).is_err());
+        assert!(blocked_destination.is_dir());
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
     }
 }
