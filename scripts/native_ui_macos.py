@@ -190,6 +190,35 @@ def command(*arguments: str) -> str:
     return subprocess.run(arguments, check=True, capture_output=True, text=True, timeout=15).stdout.strip()
 
 
+def wait_for_workspace(driver: MacOSDriver, app: subprocess.Popen, record: dict) -> tuple[dict, dict]:
+    """等待原生工作区达到请求尺寸。超时时保留最后一次原生观测。"""
+    deadline = time.monotonic() + 30
+    evidence = None
+    record["geometry_attempts"] = 0
+    while time.monotonic() < deadline:
+        if app.poll() is not None:
+            raise RuntimeError(f"Native application exited before AX inspection: {app.returncode}")
+        inspection = driver.request({"op": "probe", "pid": app.pid})
+        record["last_inspection"] = inspection
+        if inspection["application_registered"] and inspection["windows"]:
+            if not inspection["accessibility_trusted"]:
+                raise RuntimeError("AX is not currently trusted; no permission request was made")
+            if inspection["ax_window_count"] > 0:
+                # 窗框可能先出现。读取无障碍树后重新读取同一进程的窗口边界，避开启动动画中的旧边界。
+                tree = driver.request({"op": "tree", "pid": app.pid})
+                inspection = driver.request({"op": "probe", "pid": app.pid})
+                record["last_inspection"] = inspection
+                geometry = window_geometry(tree, inspection, record["requested_logical_bounds"])
+                evidence = tree, geometry
+                record["geometry_attempts"] += 1
+                if geometry["status"] == "measured":
+                    return evidence
+        time.sleep(0.2)
+    if evidence is None:
+        raise RuntimeError("No registered application with visible CG and native AX windows appeared within 30 seconds")
+    return evidence
+
+
 def collect_size(driver: MacOSDriver, output: Path, binary: Path, repo: Path,
                  width: int, height: int, report: dict) -> None:
     label = f"{width}x{height}"
@@ -206,37 +235,20 @@ def collect_size(driver: MacOSDriver, output: Path, binary: Path, repo: Path,
               "status": "failed", "normal_quit": False, "forced_cleanup": False}
     report["processes"].append(record)
     try:
-        deadline = time.monotonic() + 30
-        inspection = None
-        while time.monotonic() < deadline:
-            if app.poll() is not None:
-                raise RuntimeError(f"Native application exited before AX inspection: {app.returncode}")
-            inspection = driver.request({"op": "probe", "pid": app.pid})
-            record["last_inspection"] = inspection
-            if (inspection["application_registered"] and inspection["windows"]
-                    and (not inspection["accessibility_trusted"] or inspection["ax_window_count"] > 0)):
-                break
-            time.sleep(0.2)
-        else:
-            raise RuntimeError("No registered application with visible CG and native AX windows appeared within 30 seconds")
-        if not inspection["accessibility_trusted"]:
-            raise RuntimeError("AX is not currently trusted; no permission request was made")
-        tree = driver.request({"op": "tree", "pid": app.pid})
+        tree, geometry = wait_for_workspace(driver, app, record)
         tree_path = output / f"ax-tree-{label}.json"
         write_json(tree_path, tree)
         record["ax_tree"] = {"file": tree_path.name, "sha256": sha256(tree_path),
                              "node_count": len(tree["nodes"]), "truncated": tree["truncated"],
                              "semantic_id_count": sum(bool(row.get("identifier")) for row in tree["nodes"])}
-        if tree["truncated"]:
-            raise RuntimeError(tree["truncation_reason"])
-        if not any(row.get("role") == "AXWindow" for row in tree["nodes"]):
-            raise RuntimeError("No native AXWindow was returned; the raw tree was retained")
-        inspection = driver.request({"op": "probe", "pid": app.pid})
-        geometry = window_geometry(tree, inspection, record["requested_logical_bounds"])
         geometry_path = output / f"window-geometry-{label}.json"
         write_json(geometry_path, geometry)
         record["geometry"] = {"file": geometry_path.name, "sha256": sha256(geometry_path),
                               "status": geometry["status"], "client_geometry_verified": geometry["client_geometry_verified"]}
+        if tree["truncated"]:
+            raise RuntimeError(tree["truncation_reason"])
+        if not geometry["ax_windows"]:
+            raise RuntimeError("No native AXWindow was returned; the raw tree was retained")
         close = driver.request({"op": "close", "pid": app.pid})
         record["close_request"] = close
         if not close["normal_quit_requested"]:
