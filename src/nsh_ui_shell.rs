@@ -298,10 +298,10 @@ fn nav_button(
                 .text_color(ACCENT),
         )
         .child(
+            // 侧栏保留固定宽度，较长的翻译可换行，按钮随文字增高。
             text(move || tr(snapshot, key))
                 .min_w(px(0.0))
                 .flex_shrink(1.0)
-                .number_of_lines(1)
                 .text_size(px(16.0))
                 .line_height(px(24.0))
                 .text_color(move || {

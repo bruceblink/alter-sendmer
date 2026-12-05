@@ -488,3 +488,16 @@ fn all_locales_mount_at_minimum_width_and_keep_primary_controls_reachable() {
         ui.assert_inside_width(id, 1024.0);
     }
 }
+
+#[test]
+fn desktop_navigation_rows_grow_to_fit_long_labels() {
+    let mut ui = Workspace::new(1024.0, 720.0);
+    ui.send(&ready());
+
+    // 英文工作区标签需要两行，较短的活动标签仍使用常规行高。
+    let workspace = ui.node("nav-workspace").frame.unwrap();
+    let history = ui.node("nav-history").frame.unwrap();
+    assert!(workspace.size.height.0 >= 48.0);
+    assert_eq!(history.size.height.0, 44.0);
+    assert!(history.origin.y.0 >= workspace.origin.y.0 + workspace.size.height.0);
+}
